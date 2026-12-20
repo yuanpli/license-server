@@ -144,6 +144,10 @@ article {
   min-height: 100vh;
 }
 aside {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  align-self: start;
   background: white;
   border-right: 1px solid var(--line);
   padding: 26px 16px;
@@ -428,6 +432,24 @@ textarea {
 [hidden] {
   display: none !important;
 }
+@media (min-width: 981px) {
+  aside {
+    height: 100vh;
+    height: 100dvh;
+  }
+  nav {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  footer {
+    flex-shrink: 0;
+  }
+  footer .language {
+    flex-basis: 100%;
+    justify-content: start;
+    color: var(--blue);
+  }
+}
 @media (max-width: 980px) {
   #shell {
     display: block;
@@ -476,8 +498,16 @@ textarea {
     padding: 9px;
     font-size: 13px;
   }
-  nav svg,
-  #account {
+  footer {
+    position: static;
+    order: 1;
+    margin: 0;
+    font-size: 13px;
+  }
+  nav {
+    order: 2;
+  }
+  nav svg {
     display: none;
   }
   h1 {
@@ -574,13 +604,6 @@ footer {
 }
 footer button {
   padding-inline: 4px;
-}
-@media (min-width: 981px) {
-  footer .language {
-    flex-basis: 100%;
-    justify-content: start;
-    color: var(--blue);
-  }
 }
 @media (max-width: 480px) {
   main > header {

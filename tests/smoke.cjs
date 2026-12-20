@@ -338,7 +338,66 @@ let browser;
     await p.getByText(/查看关联设备/).click();
     await p.getByText("验证记录").waitFor();
     await p.getByRole("button", { name: "关闭", exact: true }).click();
-    await p.setViewportSize({ width: 390, height: 800 });
+    async function checkNavigation() {
+      for (const [width, height] of [
+        [1280, 720],
+        [1024, 460],
+        [768, 640],
+        [390, 800],
+        [320, 568],
+      ]) {
+        await p.setViewportSize({ width, height });
+        const menus = p.locator("nav button");
+        for (let i = 0; i < (await menus.count()); i++) {
+          await menus.nth(i).click();
+          if (
+            (await p
+              .locator('[data-act="page"].active')
+              .getAttribute("data-id")) === "4"
+          )
+            await p.locator("#results table").waitFor();
+          for (const bottom of [false, true]) {
+            const visible = await p.evaluate((bottom) => {
+              window.scrollTo(0, bottom ? document.body.scrollHeight : 0);
+              return ["footer .language", "#account", "#logout"].every(
+                (selector) => {
+                  const el = document.querySelector(selector);
+                  const r = el.getBoundingClientRect();
+                  return (
+                    r.width > 0 &&
+                    r.height > 0 &&
+                    r.top >= 0 &&
+                    r.bottom <= innerHeight &&
+                    r.left >= 0 &&
+                    r.right <= innerWidth &&
+                    el.contains(
+                      document.elementFromPoint(
+                        r.x + r.width / 2,
+                        r.y + r.height / 2,
+                      ),
+                    )
+                  );
+                },
+              );
+            }, bottom);
+            assert(
+              visible,
+              "Account controls out of view at " +
+                width +
+                "x" +
+                height +
+                " menu " +
+                i +
+                " bottom=" +
+                bottom,
+            );
+          }
+          await p.evaluate(() => window.scrollTo(0, 0));
+        }
+      }
+      await p.setViewportSize({ width: 390, height: 800 });
+    }
+    await checkNavigation();
     await p.getByRole("button", { name: "授权码管理", exact: true }).click();
     assert(
       await p.evaluate(
@@ -353,6 +412,7 @@ let browser;
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await checkNavigation();
     await p.getByRole("button", { name: "Devices", exact: true }).click();
     await p
       .locator("tr")

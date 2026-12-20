@@ -1,20 +1,20 @@
 # License Server 0.1.1
 
-简体中文 · [English](README.en.md)
+English · [简体中文](README.zh-CN.md)
 
-独立的多应用授权服务，内置简体中文和英文 Web 控制台。一个 Rust 可执行文件包含全部静态资源，SQLite 存储授权及审计记录。支持 Linux 和 macOS。首版面向同一运营方管理的小规模内测，单实例、单管理员，不包含支付业务。
+License Server manages licenses for multiple apps on Linux and macOS. A single Rust binary embeds the English and Simplified Chinese web console. SQLite stores licenses and audit records. This release targets small private betas run by one operator with one server instance and one administrator. It does not process payments.
 
-## 功能概览
+## Features
 
-- 为每个应用单独管理签名密钥、试用期与离线验证期限。
-- 批量发码，支持激活、延期、停用和换机解绑。
-- 按平台和版本查看设备，按应用控制诊断信息的收集范围。
+- Configure signing keys, trial periods and offline leases per app.
+- Issue codes in batches, activate, extend or disable licenses, and transfer licenses between devices.
+- Filter devices by platform and version, and choose which diagnostics to store for each app.
 
-**部署提醒**　每个实例都应自行初始化密钥。请勿提交或公开数据目录、授权码、备份或带有真实设备信息的截图。
+**Before deployment** generate fresh keys for each instance. Keep data directories, license codes, backups and screenshots with real device information private.
 
-## 本机运行
+## Run locally
 
-在项目根目录执行以下命令。首次运行才需要 init，它不会覆盖已有密钥。
+Run these commands from the repository root. Run `init` only on first setup. It will not overwrite existing keys.
 
 ```sh
 cargo build --locked --release
@@ -22,55 +22,57 @@ cargo build --locked --release
 ./target/release/license-server
 ```
 
-浏览器打开 http://127.0.0.1:9081 ，使用本机 data/admin.key 文件中的随机管理员密钥登录。不要把密钥贴到聊天、截图或 URL。登录后令牌仅在当前浏览器标签会话中保存，8 小时后过期，退出或服务重启后失效。需要轮换时停止服务，安全移走旧 admin.key，重新 init 并启动。不要移走应用签名私钥。
+Open http://127.0.0.1:9081 and sign in with the random key from `data/admin.key`. The console defaults to Simplified Chinese for Chinese browser locales and English otherwise. Select **English** or **简体中文** on the sign-in screen or in the console to switch. The browser remembers your choice. Switching reloads the overview if you are signed in.
 
-| 环境变量 | 默认值 | 用途 |
+Keep the key out of chats, screenshots and URLs. The browser stores the session token in the current tab for up to eight hours. Signing out or restarting the service invalidates it. To rotate the admin key, stop the server, move the old `admin.key` to secure storage, run `init` again and restart. Leave app signing keys in place.
+
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| LICENSE_DATA | data | 数据目录，权限 0700 |
-| ADMIN_ADDR | 127.0.0.1:9081 | 内部管理页及管理接口，不向公网开放 |
-| API_ADDR | 127.0.0.1:9080 | 仅验证接口，生产环境由 HTTPS 代理转发 |
+| LICENSE_DATA | data | Data directory with mode 0700 |
+| ADMIN_ADDR | 127.0.0.1:9081 | Private console and admin API. Keep off the public internet. |
+| API_ADDR | 127.0.0.1:9080 | Verification only. Use an HTTPS reverse proxy in production. |
 
-## 控制台操作
+## Use the console
 
-首次打开时，中文浏览器默认显示简体中文，其他语言默认显示英文。可在登录页或控制台点击「English」或「简体中文」切换，浏览器会保存选择。已登录时切换语言会回到概览。
+1. In **Apps**, create an app. For example, use `demo-nas`, a seven-day trial, seven offline days and a 24-hour refresh interval. The app ID is permanent. Copy the Ed25519 verification key from **Settings** and embed it in the client through a trusted build process. Use separate instances and keys for testing and production.
+2. In **Licenses**, generate 1–100 codes. Set validity to 0 for perpetual licenses. Copy or download the codes before closing the dialog and protect the file. If you lose a code, reissue it to invalidate the old one immediately. Reissuing alone keeps the device binding.
+3. Search by ID, code ending, note or device suffix. Open **Details** to disable, enable, extend or annotate a license. For transfers, verify the user before choosing **Unbind and reissue**. The first activation and expiration dates stay unchanged. The old device may continue offline until its lease ends.
+4. Each device gets one trial per app. First activation adds any remaining trial time for the same device key. Converted trials cannot be claimed again. Disabling new trials or activations leaves existing bindings valid. Extensions start from now for expired licenses and add days to the term for unused codes.
+5. **Activity** shows the last 500 successful changes. Refresh to get the latest state. **Devices** uses server-side pagination and supports filters by app, platform, last result and keyword. Open **Details** for device information and the linked license. The license list loads all records and paginates locally. Move it to server-side pagination and load-test before scaling up.
 
-1. 在「应用管理」创建应用。例如，设置应用 ID 为 demo-nas、7 天试用、离线 7 天、每 24 小时刷新。应用 ID 固定。打开配置复制 Ed25519 验签公钥，通过可信构建流程内置到客户端。测试与生产应使用独立实例和密钥。
-2. 在「授权码管理」生成 1 至 100 个授权码，0 天表示长期。完整码只能在当次窗口复制或下载，文本文件须保密。失去明文后可重发，旧码立即失效。仅重发不会解除原设备绑定。
-3. 通过编号、尾号、备注或设备后缀查找记录。授权详情可停用、恢复、延期和编辑备注。换机先核对用户，再选「解绑并重发」，保留首次激活时间和到期日。旧设备离线凭证可能继续使用到原凭证截止。
-4. 试用按应用及设备去重。正式码首次使用保留同一设备密钥对应的剩余试用时间。转换后的试用不能重新领取。管理员关闭新增试用或激活不会中断已绑定设备的验证。过期码延期从当前时间起算，未绑定的新码延期增加可用天数。
-5. 「操作记录」显示最近 500 条成功变更。控制台点击刷新获取最新状态。「设备管理」使用服务端分页，支持应用、平台、最近验证结果和关键字筛选，点「详情」可查看设备及关联授权。授权列表当前为全量加载、前端分页，大规模开放前应改为服务端分页并进行压力测试。
+## Integrate a client
 
-## 客户端接入
+Send JSON to `POST /v1/apps/{app_id}/verify` with `Content-Type: application/json`. See the [runnable signing example](tests/smoke.cjs). Use Unix seconds for timestamps, unpadded Base64URL for binary values and a fresh random 16-byte nonce for each request.
 
-只调用 POST /v1/apps/{app_id}/verify，Content-Type 为 application/json。完整可运行的签名示例见 [联调测试](tests/smoke.cjs)。所有时间为 Unix 秒。所有二进制字段采用无填充 Base64URL。每个请求生成独立的 16 字节随机 nonce。
-
-1. 构造 JSON，字段如下。设备端保存独立生成的 Ed25519 私钥，不发送私钥。device 是各应用专用的 32 字节设备摘要，public_key 是 32 字节原始公钥。
-2. 将 JSON 的 UTF-8 字节编码为 payload。签名原文为 `v1/{app_id}/request/{payload}`。提交 JSON 对象，包含 payload 和编码后的 signature。
-3. 回包同样包含 payload 与 signature，必须用预置应用公钥验证原文 `v1/{app_id}/response/{payload}`，不得重新序列化。核对 version=1、app、op、nonce、device、public_key、time、id 及 rev，拒绝过期或旧状态响应。请求允许 300 秒时差，同一应用禁止重复 nonce。
-4. 仅 status 为 OK 时保存新凭证。读取 kind、id、rev、expires、lease_until 和 refresh_hours。expires 为空代表长期授权，仍受 lease_until 限制。refresh 使用服务器返回的编号，客户端不需要保存完整授权码。
+1. Build the JSON below. Generate an Ed25519 key pair on the device and keep the private key there. Use an app-specific 32-byte digest for `device` and the raw 32-byte public key for `public_key`.
+2. Encode the UTF-8 JSON bytes as `payload`. Sign the exact string `v1/{app_id}/request/{payload}`. Send a JSON object containing `payload` and the encoded `signature`.
+3. Verify the response signature over `v1/{app_id}/response/{payload}` with the embedded app public key. Use the received payload without reserializing. Check `version=1`, `app`, `op`, `nonce`, `device`, `public_key`, `time`, `id` and `rev`. Reject stale responses and state rollbacks. Requests allow 300 seconds of clock skew. Nonces cannot be reused within an app.
+4. Save a new credential only when `status` is `OK`. Read `kind`, `id`, `rev`, `expires`, `lease_until` and `refresh_hours`. A null `expires` means a perpetual license. The offline lease still applies. Refresh with the returned ID so the client can discard the full code.
 
 ```json
 {
   "op": "trial",
-  "device": "<设备摘要>",
-  "public_key": "<设备公钥>",
+  "device": "<device digest>",
+  "public_key": "<device public key>",
   "time": 1797472800,
-  "nonce": "<随机数>",
+  "nonce": "<nonce>",
   "first_open": 1797472700
 }
 ```
 
-| op | 额外字段 | 用途 |
+| op | Additional fields | Purpose |
 | --- | --- | --- |
-| trial | first_open 可选 | 自动试用或取回原试用，不重复计时 |
-| activate | code | 首次绑定或同设备重复激活 |
-| refresh | id 整数 | 核验当前试用或正式码 |
+| trial | Optional first_open | Start or retrieve a trial without resetting its clock |
+| activate | code | Bind a code or reactivate on the same device |
+| refresh | Integer id | Verify a trial or license |
 
-业务结果在签名响应中。EXPIRED、REVOKED、UNBOUND、DEVICE_MISMATCH 需核对当前绑定后处理；DEVICE_LIMIT、ALREADY_ACTIVE、INVALID_LICENSE、TRIAL_DISABLED、ACTIVATION_DISABLED 表示此次申请失败，不得覆盖原有效授权。网络故障、验签失败、HTTP 400/429/500 等不能用作撤销证据。首次离线临时体验、设备标识计算与功能限制由各应用实现。自注册设备公钥只证明设备持有密钥，不能保证硬件身份真实。
+Use the signed response for licensing decisions. Check the current binding before acting on `EXPIRED`, `REVOKED`, `UNBOUND` or `DEVICE_MISMATCH`. A failed request with `DEVICE_LIMIT`, `ALREADY_ACTIVE`, `INVALID_LICENSE`, `TRIAL_DISABLED` or `ACTIVATION_DISABLED` must leave an existing valid license intact. Network failures, invalid signatures and HTTP errors such as 400, 429 or 500 do not prove revocation.
 
-## Linux 部署准备
+Each app implements its own initial offline experience, device digest and feature limits. A self-registered key proves possession of the private key only. It cannot establish hardware identity.
 
-在与目标服务器匹配的 Linux 环境执行 cargo build --locked --release。将可执行文件安装到 /opt/license-server/license-server。参考 [systemd 单元](deploy/license-server.service) 和 [Nginx 配置](deploy/nginx.conf.example)。以下是新服务器示例，需按实际环境调整。
+## Deploy on Linux
+
+Run `cargo build --locked --release` on a Linux system matching the target. Install the binary at `/opt/license-server/license-server`. Review the [systemd unit](deploy/license-server.service) and [Nginx configuration](deploy/nginx.conf.example). Adapt this example for a fresh host.
 
 ```sh
 sudo useradd --system --home-dir /var/lib/license-server --shell /usr/sbin/nologin license-server
@@ -82,19 +84,19 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now license-server
 ```
 
-通过 SSH 隧道管理，示例为 `ssh -N -L 19081:127.0.0.1:9081 user@host`，随后访问 http://127.0.0.1:19081 。公网只代理 9080 的验证路径，安全组不开放 9080/9081。禁止代理记录请求正文。内置验证限流按直连地址计数，反向代理后同一地址共享每分钟 600 次上限，另需在代理入口按真实客户端限流。验证开放前还需测试匿名试用滥用、磁盘告警、证书续期和容量上限。
+Use an SSH tunnel such as `ssh -N -L 19081:127.0.0.1:9081 user@host` and open http://127.0.0.1:19081. Proxy only the verification route on port 9080. Block public access to ports 9080 and 9081 and disable request body logging. The server limits verification to 600 requests per minute per direct peer. Clients behind one proxy share that limit, so apply per-client limits at the proxy too. Test trial abuse controls, disk alerts, certificate renewal and capacity before opening access.
 
-## 整库备份与迁移
+## Full backups and migration
 
-1. 通过本机或 SSH 隧道登录，打开「备份迁移 → 导出备份」。再次输入本机管理员密钥，设置至少 12 个字符的独立强密码并确认，下载 `.lsbak`。单独保管密码，遗失后无法找回。导出使用 SQLite 一致性快照，可在线执行。
-2. 迁移时先暂停源端写入和验证流量，再做最后一次导出。目标端使用支持该功能的同版本程序。全新实例先执行 `init`，已有实例先导出当前数据。导入是整库替换，备份之后的变更不会合并，旧备份可能恢复已撤销的授权。
-3. 在目标端选择「导入备份」，选择可信文件，输入**目标端管理员密钥**和**导出时设置的密码**，勾选确认后点击「确认替换」。系统在独立目录检查数据、外键和签名密钥，校验失败不会切换。成功后所有管理会话失效。重新登录，核对应用公钥、设备绑定和到期日，并用原客户端刷新验证后再切换流量。
+1. Connect locally or through an SSH tunnel. Open **Backups → Export backup**, re-enter the local admin key and confirm a separate strong password of at least 12 characters. Download the `.lsbak` file. Store the password separately. Lost passwords cannot be recovered. Online exports use a consistent SQLite snapshot.
+2. For migration, pause writes and verification traffic before the final export. Run the same backup-capable build on the destination. Run `init` for a new instance or export the current data on an existing one. Import replaces everything in the active database. Later changes are lost and an older snapshot can reinstate revoked licenses.
+3. Choose **Import backup**, select a trusted file, enter the **destination admin key** and **original backup password**, check the confirmation box and select **Replace all data**. The server checks the staged database, references and signing keys before switching. Failed validation leaves the current data active. Success invalidates all admin sessions. Sign in again, compare public keys, device bindings and expiration dates, and refresh a license from an existing client before routing traffic to the destination.
 
-文件包含所有应用及签名私钥、授权、完整审计记录、请求防重放记录、设备、收集策略、版本历史及错误摘要，不包含 `admin.key`、登录会话和部署配置。采用 PBKDF2-HMAC-SHA256 和 AES-256-GCM 加密。当前上限为 64 MiB，按加密文件大小计算。请预留内存和磁盘空间。备份接口只在管理端口提供，切勿公开或记录请求正文。
+The encrypted file includes all apps and private signing keys, licenses, full audit and replay records, devices, policies, version history and error summaries. It excludes `admin.key`, sessions and deployment configuration. Backups use PBKDF2-HMAC-SHA256 and AES-256-GCM. The encrypted file limit is 64 MiB. Allow enough memory and disk space. Keep the admin-only endpoint private and never log request bodies.
 
-每次导入会在 `LICENSE_DATA` 下创建独立的 `restore-*` 目录，`CURRENT` 指向生效目录。原数据仍留在本机，首次导入前的数据在根目录。回退时优先重新导入操作前导出的文件。手工备份须先停服务，完整保存整个数据目录（含 `CURRENT`、数据库及 WAL、各密钥），加密并保留权限。旧版程序不识别 `CURRENT`。确认迁移成功后按需清理已停用的副本，避免误删生效目录和根目录的 `admin.key`。禁止在生产数据目录运行测试。
+Each import creates a new `restore-*` directory under `LICENSE_DATA`. The `CURRENT` file points to the active directory. Previous copies stay on disk, including the original database in the root. To roll back, import the file you exported before replacing the data. For manual backups, stop the service and preserve the entire directory including `CURRENT`, databases, WAL files and keys. Encrypt the copy and preserve permissions. Earlier binaries ignore `CURRENT`. Retire inactive copies after verification. Keep the active directory and root `admin.key` intact. Never test against production data.
 
-## 验证
+## Tests
 
 ```sh
 cargo fmt --check
@@ -105,13 +107,13 @@ node tests/smoke.cjs
 UI=1 node tests/smoke.cjs
 ```
 
-基础测试使用 Node.js 22+ 内置模块。UI 测试还需要可通过 require 加载的 playwright 和本机 Google Chrome。测试使用临时数据、随机回环端口，结束后销毁测试密钥，界面截图保存在 target/console.png。
+The basic smoke test uses Node.js 22+ built-ins. UI tests also require Google Chrome and a locally resolvable `playwright` module. Tests use temporary data and random loopback ports, remove test keys on exit and save a console screenshot to `target/console.png`.
 
-## v0.1.1 设备信息与兼容性
+## Device data and compatibility in v0.1.1
 
-更新前备份数据库及密钥。停止旧实例，在相同数据目录启动新程序即可。启动自动增加设备、采集策略、版本历史和错误摘要表，从原有绑定回填每个应用内的设备及首次登记日期。旧数据无法推断最近验证时间。没有设备绑定的未用授权码不会创建虚假设备。管理员密钥不变，升级后重新登录。
+Back up the database and keys, stop the old instance and launch the new binary with the same data directory. Startup adds tables for devices, collection policies, version history and error summaries. It backfills devices and registration dates per app from existing bindings. Previous verification times remain unknown. Unused codes create no devices. Sign in again using the same admin key.
 
-验证协议仍为 v1。在**原签名载荷内部**增加可选的 metadata 对象，再按原协议编码和签名。仅在新版服务部署后发送此字段。旧客户端可继续省略，已保存的资料不会被省略字段的请求覆盖。下例为模拟数据。
+The protocol remains v1. After upgrading the server, clients may add `metadata` **inside the signed payload** before encoding and signing. Older clients can omit it without overwriting stored snapshots. This example uses simulated data.
 
 ```json
 {
@@ -139,21 +141,21 @@ UI=1 node tests/smoke.cjs
 }
 ```
 
-| platform | platform_info 常用字段 |
+| platform | Common platform_info fields |
 | --- | --- |
-| nas | deployment、cpu_model、cpu_cores、virtualized、proxy_enabled |
-| desktop | runtime、runtime_version、cpu_model、cpu_cores |
+| nas | deployment, cpu_model, cpu_cores, virtualized, proxy_enabled |
+| desktop | runtime, runtime_version, cpu_model, cpu_cores |
 | mobile | distribution |
-| mini_program | host（宿主应用名称）、host_version、base_library |
-| extension、web | browser、browser_version、manifest_version |
-| other | 可仅提供通用设备信息 |
+| mini_program | host (host app name), host_version, base_library |
+| extension, web | browser, browser_version, manifest_version |
+| other | General device information alone is sufficient |
 
-- 客户端先取得用户选择，仅发送允许的字段。设备详情由客户端自报，不作为授权依据。版本和基础环境默认允许接收，硬件和语言网络默认关闭，在「应用管理 → 配置 → 设备信息收集策略」启用。关闭某组并保存会删除该应用对应资料，包括版本或错误历史。策略仅控制服务端存储，客户端仍须自行控制发送范围。
-- 仅验证成功且 consent 为 true 的 v1 元数据按完整快照更新。字符串限 96 个 UTF-8 字节，版本号、构建号均用字符串。cpu_cores 为 1–4096 整数，virtualized、proxy_enabled 为布尔值。忽略非法字段。不得上传原始设备编号、IP、账号、地址或密钥。已绑定客户端可在签名请求中发送 {"metadata":{"consent":false}} 清除该设备的可选快照和版本历史。
-- 同一摘要在不同应用中独立统计。控制台仅显示摘要后 8 位，通过内部编号关联授权。按版本与构建号去重，保留最近 30 次变更。未绑定、无效签名、重放和设备公钥不符的请求不会计入他人设备。解绑后保留原设备历史，失去关联，不把旧资料迁移给新设备。
-- 最近请求、成功时间和请求计数来自服务端。开启授权诊断时，按 UTC 日和业务错误码聚合近 30 天的失败次数，在后续有效设备请求时清理旧摘要。关闭诊断会清除失败明细和状态。网络不通或签名未通过的错误不会出现在该设备的历史中。验证次数不能代表用户主动使用次数。本版不解析 IP 地区，不提供运营分析。
-- 管理员使用 POST /admin，操作 devices 支持 app、platform、query、status（ok、error、unknown）、page（从 0 开始），每页 12 条。操作 device 需要 app 和设备内部 id。联调示例见 tests/smoke.cjs。
+- Ask users which fields they allow before sending data. Device details are self-reported and do not determine license validity. Version and basic environment collection default to on. Hardware, language and network collection default to off. Configure them in **Apps → Settings → Device data collection**. Saving a disabled category deletes its stored data, including applicable version or error history. Clients must independently control what they send.
+- A successful check with v1 metadata and `consent: true` replaces the optional snapshot. Strings may contain up to 96 UTF-8 bytes. Send versions and builds as strings, `cpu_cores` as an integer from 1 to 4096, and `virtualized` and `proxy_enabled` as booleans. Invalid fields are ignored. Never send raw device IDs, IPs, accounts, addresses or keys in metadata. A bound client can send `{"metadata":{"consent":false}}` inside a signed request to delete its optional snapshot and version history.
+- Apps track identical digests independently. The console shows the last eight characters and links licenses by internal ID. It retains the latest 30 version and build changes. Unbound requests, bad signatures, replays and mismatched keys do not count toward another device. Unbinding removes the link but preserves the original device history. It does not transfer data to the replacement device.
+- The server records request times, successful checks and counts. Diagnostics group failures by UTC day and error code for 30 days. Subsequent valid device requests clear older summaries. Disabling diagnostics clears failure details and status. Network and signature failures do not appear in device history. Checks do not measure active usage. The server provides no IP geolocation or usage analytics.
+- For `POST /admin`, the `devices` operation accepts `app`, `platform`, `query`, `status` (`ok`, `error`, `unknown`) and zero-based `page` with 12 rows per page. The `device` operation requires `app` and the internal device `id`. See [integration tests](tests/smoke.cjs).
 
-## 许可证
+## License
 
-[MIT License](LICENSE) © 2026 yuanpli。本许可适用于本仓库中的授权服务和管理控制台。接入服务的独立应用遵循各自的许可协议。
+[MIT License](LICENSE) © 2026 yuanpli. This license covers the server and console in this repository. Independent apps using the service retain their own licenses.

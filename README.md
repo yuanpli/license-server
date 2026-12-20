@@ -1,6 +1,6 @@
 # License Server 0.1.1
 
-English · [简体中文](README.zh-CN.md)
+English · [简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Storage decision](docs/storage.md)
 
 License Server manages licenses for multiple apps on Linux and macOS. A single Rust binary embeds the English and Simplified Chinese web console. SQLite stores licenses and audit records. This release targets small private betas run by one operator with one server instance and one administrator. It does not process payments.
 

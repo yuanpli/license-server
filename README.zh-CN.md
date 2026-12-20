@@ -1,6 +1,6 @@
 # License Server 0.1.1
 
-简体中文 · [English](README.md)
+简体中文 · [English](README.md) · [产品路线图](ROADMAP.zh-CN.md) · [数据库选型](docs/storage.zh-CN.md)
 
 独立的多应用授权服务，内置简体中文和英文 Web 控制台。一个 Rust 可执行文件包含全部静态资源，SQLite 存储授权及审计记录。支持 Linux 和 macOS。首版面向同一运营方管理的小规模内测，单实例、单管理员，不包含支付业务。
 

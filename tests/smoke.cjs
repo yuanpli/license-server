@@ -54,6 +54,7 @@ let browser;
     const { chromium } = require("playwright");
     browser = await chromium.launch({ channel: "chrome", headless: true });
     const page = await browser.newPage({
+      locale: "en-US",
       viewport: { width: 1280, height: 780 },
     });
     page.setDefaultTimeout(4500);
@@ -64,6 +65,14 @@ let browser;
     const click = async (n) =>
       page.getByRole("button", { name: n, exact: true }).first().click();
     await page.goto(admin);
+    await page
+      .getByRole("heading", { name: "Sign in to License Server" })
+      .waitFor();
+    await page.locator("[name=token]").fill("wrong");
+    await click("Sign in");
+    await page.getByText("Incorrect admin key").waitFor();
+    await click("简体中文");
+    await page.getByText("登录控制台").waitFor();
     await page.locator("[name=token]").fill(token);
     await click("登录控制台");
     await page.locator(".empty").waitFor();
@@ -336,7 +345,23 @@ let browser;
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
-    await p.getByText("退出", { exact: true }).click();
+    await p.getByRole("button", { name: "English", exact: true }).click();
+    await p.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+    assert.equal(await p.locator("html").getAttribute("lang"), "en");
+    assert(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await p.getByRole("button", { name: "Devices", exact: true }).click();
+    await p
+      .locator("tr")
+      .filter({ hasText: "DS923+" })
+      .getByText("Details")
+      .click();
+    await p.getByText("Verification history").waitFor();
+    await p.getByRole("button", { name: "Close", exact: true }).click();
+    await p.getByText("Sign out", { exact: true }).click();
     await p.locator("#login").waitFor();
     console.log("PASS mobile and logout");
   }

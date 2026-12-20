@@ -5,37 +5,44 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>License Server · 授权控制台</title>
     <link rel="stylesheet" href="/app.css" />
+    <script defer src="/i18n.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
     <form id="login">
       <div class="brand"><i></i>License Server</div>
-      <h1>登录授权控制台</h1>
-      <p>使用服务器初始化时生成的管理员密钥。</p>
+      <button type="button" class="language">English</button>
+      <h1><span data-i18n>登录授权控制台</span></h1>
+      <p><span data-i18n>使用服务器初始化时生成的管理员密钥。</span></p>
       <label
-        >管理员密钥<input
+        ><span data-i18n>管理员密钥</span
+        ><input
           name="token"
           type="password"
           required
           autocomplete="current-password"
           placeholder="输入管理员密钥"
       /></label>
-      <button class="primary">登录控制台</button>
+      <button class="primary"><span data-i18n>登录控制台</span></button>
       <p id="error" role="alert"></p>
     </form>
     <div id="shell" hidden>
       <aside>
         <div class="brand"><i></i>License Server</div>
-        <small>控制台</small>
+        <small><span data-i18n>控制台</span></small>
         <nav></nav>
         <footer>
-          <span id="account">管理员 · 0.1.1</span><button id="logout">退出</button>
+          <button class="language">English</button>
+          <span id="account"><span data-i18n>管理员</span> · 0.1.1</span
+          ><button id="logout"><span data-i18n>退出</span></button>
         </footer>
       </aside>
       <main>
         <header>
           <div>
-            <small>授权控制台　 /　 <span id="crumb"></span></small>
+            <small
+              ><span data-i18n>授权控制台</span>　 /　 <span id="crumb"></span
+            ></small>
             <h1></h1>
           </div>
           <section>
@@ -55,8 +62,10 @@
         <div id="fields"></div>
         <p id="problem" role="alert"></p>
         <section>
-          <button type="button" id="cancel">取消</button
-          ><button class="primary" id="save">确认</button>
+          <button type="button" id="cancel"><span data-i18n>取消</span></button
+          ><button class="primary" id="save">
+            <span data-i18n>确认</span>
+          </button>
         </section>
       </form>
     </dialog>

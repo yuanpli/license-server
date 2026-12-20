@@ -564,3 +564,29 @@ dialog.drawer {
     gap: 4px;
   }
 }
+#login .language {
+  width: auto;
+  float: right;
+  margin-top: -36px;
+}
+footer {
+  flex-wrap: wrap;
+}
+footer button {
+  padding-inline: 4px;
+}
+@media (min-width: 981px) {
+  footer .language {
+    flex-basis: 100%;
+    justify-content: start;
+    color: var(--blue);
+  }
+}
+@media (max-width: 480px) {
+  main > header {
+    flex-wrap: wrap;
+  }
+  aside .brand {
+    font-size: 15px;
+  }
+}

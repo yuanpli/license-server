@@ -2,6 +2,20 @@
 const $ = (id) => document.getElementById(id),
   dialog = document.querySelector("dialog"),
   view = $("view");
+document.title = "License Server · " + t("授权控制台");
+for (const el of document.querySelectorAll("[data-i18n]"))
+  el.textContent = t(el.textContent);
+$("login").elements.token.placeholder = t("输入管理员密钥");
+$("reload").title = t("刷新");
+$("reload").setAttribute("aria-label", t("刷新"));
+if (locale === "en") $("close").setAttribute("aria-label", "Close");
+for (const button of document.querySelectorAll(".language")) {
+  button.textContent = locale === "en" ? "简体中文" : "English";
+  button.onclick = () => {
+    localStorage.setItem("language", locale === "en" ? "zh-CN" : "en");
+    location.reload();
+  };
+}
 const paths = [
   "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   "M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5",
@@ -17,19 +31,25 @@ const icon = (i) =>
   paths[i] +
   '"/></svg>';
 paths.push("M2 4h14v12H2zM9 16v4m-4 0h8M16 9h6v11h-6z");
-const names = ["概览", "应用管理", "授权码管理", "操作记录", "设备管理"];
+const names = [
+  t("概览"),
+  t("应用管理"),
+  t("授权码管理"),
+  t("操作记录"),
+  t("设备管理"),
+];
 const verbs = {
-  create: "创建应用",
-  edit: "编辑应用",
-  generate: "生成授权码",
-  activate: "激活授权",
-  trial: "开始试用",
-  enable: "恢复授权",
-  disable: "停用授权",
-  extend: "延期",
-  note: "修改备注",
-  unbind: "解绑并重发",
-  replace: "重发授权码",
+  create: t("创建应用"),
+  edit: t("编辑应用"),
+  generate: t("生成授权码"),
+  activate: t("激活授权"),
+  trial: t("开始试用"),
+  enable: t("恢复授权"),
+  disable: t("停用授权"),
+  extend: t("延期"),
+  note: t("修改备注"),
+  unbind: t("解绑并重发"),
+  replace: t("重发授权码"),
 };
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -45,7 +65,7 @@ let session = sessionStorage.getItem("session"),
   locked = false;
 const date = (t) =>
   t
-    ? new Date(t * 1000).toLocaleString("zh-CN", {
+    ? new Date(t * 1000).toLocaleString(locale, {
         hour12: false,
         year: "numeric",
         month: "2-digit",
@@ -68,19 +88,19 @@ const appName = (id) => esc(data.apps.find((a) => a.app === id)?.name || id);
 const badge = (text, style) =>
   '<span class="badge ' + style + '">' + text + "</span>";
 function state(i) {
-  if (i.converted) return "已转换";
-  if (i.disabled) return "已停用";
-  if (i.expires && i.expires <= data.now) return "已到期";
-  if (!i.device) return "未绑定";
-  return i.kind === "trial" ? "试用中" : "已激活";
+  if (i.converted) return t("已转换");
+  if (i.disabled) return t("已停用");
+  if (i.expires && i.expires <= data.now) return t("已到期");
+  if (!i.device) return t("未绑定");
+  return i.kind === "trial" ? t("试用中") : t("已激活");
 }
 const colors = {
-  已转换: "muted",
-  已停用: "bad",
-  已到期: "warn",
-  未绑定: "muted",
-  试用中: "trial",
-  已激活: "ok",
+  [t("已转换")]: "muted",
+  [t("已停用")]: "bad",
+  [t("已到期")]: "warn",
+  [t("未绑定")]: "muted",
+  [t("试用中")]: "trial",
+  [t("已激活")]: "ok",
 };
 function notify(msg) {
   clearTimeout(timer);
@@ -108,15 +128,19 @@ async function api(op, p = {}) {
   });
   if (r.status === 401) {
     signOut();
-    throw Error(op === "login" ? "管理员密钥不正确" : "登录已失效，请重新登录");
+    throw Error(
+      op === "login" ? t("管理员密钥不正确") : t("登录已失效，请重新登录"),
+    );
   }
-  if (r.status === 429) throw Error("操作过于频繁，请稍后重试");
+  if (r.status === 429) throw Error(t("操作过于频繁，请稍后重试"));
   const v = await r.json();
-  if (!r.ok) throw Error(v.error || "操作失败");
+  if (!r.ok) throw Error(t(v.error) || t("操作失败"));
   return v;
 }
 async function load() {
   data = await api("list");
+  for (const event of data.events)
+    event.detail = auditDetail(event.action, event.detail);
   $("login").hidden = true;
   $("shell").hidden = false;
   render();
@@ -143,7 +167,7 @@ $("logout").onclick = async () => {
 $("reload").innerHTML = icon(5);
 $("reload").onclick = () =>
   load()
-    .then(() => notify("已刷新"))
+    .then(() => notify(t("已刷新")))
     .catch((e) => notify(e.message));
 function switchPage(p, id = "") {
   page = p;
@@ -167,18 +191,18 @@ function render() {
   $("crumb").textContent = document.querySelector("main h1").textContent =
     names[page];
   const create = page === 1 || !data.apps.length;
-  $("create").innerHTML = icon(4) + (create ? "创建应用" : "生成授权码");
+  $("create").innerHTML = icon(4) + (create ? t("创建应用") : t("生成授权码"));
   $("create").onclick = () => (create ? edit() : generate());
   const rows = data.items;
   const metrics = [
-    ["接入应用", data.apps.length, 1],
-    ["已激活", rows.filter((i) => state(i) === "已激活").length, 6],
-    ["试用中", rows.filter((i) => state(i) === "试用中").length, 3],
+    [t("接入应用"), data.apps.length, 1],
+    [t("已激活"), rows.filter((i) => state(i) === t("已激活")).length, 6],
+    [t("试用中"), rows.filter((i) => state(i) === t("试用中")).length, 3],
     [
-      "7 天内到期",
+      t("7 天内到期"),
       rows.filter(
         (i) =>
-          ["已激活", "试用中"].includes(state(i)) &&
+          [t("已激活"), t("试用中")].includes(state(i)) &&
           i.expires &&
           i.expires <= data.now + 604800,
       ).length,
@@ -189,8 +213,12 @@ function render() {
     view.innerHTML =
       '<div class="panel empty">' +
       icon(1) +
-      "<h2>接入第一个应用</h2>配置试用与离线策略后，即可生成授权码。<br>" +
-      button("new", "创建应用", "", "primary") +
+      "<h2>" +
+      t("接入第一个应用") +
+      "</h2>" +
+      t("配置试用与离线策略后，即可生成授权码。") +
+      "<br>" +
+      button("new", t("创建应用"), "", "primary") +
       "</div>";
     return;
   }
@@ -210,8 +238,8 @@ function render() {
         )
         .join("") +
       "</div>" +
-      panel("应用概况", 1, apps(data.apps.slice(0, 5))) +
-      panel("最近操作", 3, events(data.events.slice(0, 6)));
+      panel(t("应用概况"), 1, apps(data.apps.slice(0, 5))) +
+      panel(t("最近操作"), 3, events(data.events.slice(0, 6)));
     return;
   }
   const options = data.apps
@@ -231,20 +259,30 @@ function render() {
     '<div class="panel"><div class="filters"><input id="query" placeholder="' +
     [
       "",
-      "搜索名称或应用 ID",
-      "搜索编号、尾号、设备后缀或备注",
-      "搜索最近 500 条操作",
+      t("搜索名称或应用 ID"),
+      t("搜索编号、尾号、设备后缀或备注"),
+      t("搜索最近 500 条操作"),
     ][page] +
     '" value="' +
     esc(query) +
     '">' +
     (page > 1
-      ? '<select aria-label="应用" id="filter"><option value="">全部应用</option>' +
+      ? '<select aria-label="' +
+        t("应用") +
+        '" id="filter">' +
+        '<option value="">' +
+        t("全部应用") +
+        "</option>" +
         options +
         "</select>"
       : "") +
     (page === 2
-      ? '<select aria-label="状态" id="status"><option value="">全部状态</option>' +
+      ? '<select aria-label="' +
+        t("状态") +
+        '" id="status">' +
+        '<option value="">' +
+        t("全部状态") +
+        "</option>" +
         Object.keys(colors)
           .map(
             (v) =>
@@ -294,21 +332,22 @@ function results() {
     [null, apps, licenses, events][page](
       items.slice(index * 12, index * 12 + 12),
     ) +
-    '<div class="pager"><small>共 ' +
-    items.length +
-    " 条</small>" +
-    (index ? button("prev", "上一页") : "") +
+    '<div class="pager">' +
+    "<small>" +
+    t("共 {n} 条").replace("{n}", items.length) +
+    "</small>" +
+    (index ? button("prev", t("上一页")) : "") +
     (index + 1) +
     " / " +
     (max + 1) +
-    (index < max ? button("next", "下一页") : "") +
+    (index < max ? button("next", t("下一页")) : "") +
     "</div>";
 }
 const panel = (name, p, content) =>
   '<div class="panel"><header><h2>' +
   name +
   "</h2>" +
-  button("page", "查看全部 ›", p) +
+  button("page", t("查看全部 ›"), p) +
   "</header>" +
   content +
   "</div>";
@@ -316,7 +355,7 @@ function table(head, rows) {
   return rows.length
     ? '<div class="scroll"><table><thead><tr>' +
         head
-          .split(" ")
+          .split("|")
           .map((n) => "<th>" + n + "</th>")
           .join("") +
         "</tr></thead><tbody>" +
@@ -338,11 +377,11 @@ function table(head, rows) {
           )
           .join("") +
         "</tbody></table></div>"
-    : '<div class="empty">暂无匹配记录</div>';
+    : '<div class="empty">' + t("暂无匹配记录") + "</div>";
 }
 function apps(rows) {
   return table(
-    "应用 试用期 离线期限 刷新间隔 新激活 操作",
+    t("应用|试用期|离线期限|刷新间隔|新激活|操作"),
     rows.map((a) => [
       '<div class="person"><span class="avatar">' +
         esc(Array.from(a.name)[0]) +
@@ -351,35 +390,35 @@ function apps(rows) {
         "</strong><small>" +
         a.app +
         "</small></div></div>",
-      a.trial ? a.days + " 天" : "关闭",
-      a.offline + " 天",
-      a.refresh + " 小时",
-      a.issue ? badge("允许", "ok") : badge("关闭", "muted"),
-      button("codes", "授权码", a.app) + button("edit", "配置", a.app),
+      a.trial ? a.days + t(" 天") : t("关闭"),
+      a.offline + t(" 天"),
+      a.refresh + t(" 小时"),
+      a.issue ? badge(t("允许"), "ok") : badge(t("关闭"), "muted"),
+      button("codes", t("授权码"), a.app) + button("edit", t("配置"), a.app),
     ]),
   );
 }
 function licenses(rows) {
   return table(
-    "编号及尾号 应用 状态 设备后缀 有效期 备注 操作",
+    t("编号及尾号|应用|状态|设备后缀|有效期|备注|操作"),
     rows.map((i) => [
       "#" +
         i.id +
         "<small>" +
-        (i.kind === "trial" ? "自动试用" : "•••• " + esc(i.suffix)) +
+        (i.kind === "trial" ? t("自动试用") : "•••• " + esc(i.suffix)) +
         "</small>",
       appName(i.app),
       badge(state(i), colors[state(i)]),
       esc(i.device || "—"),
-      i.expires ? date(i.expires) : i.days ? i.days + " 天" : "长期",
+      i.expires ? date(i.expires) : i.days ? i.days + t(" 天") : t("长期"),
       esc(i.note || "—"),
-      button("detail", "详情", i.id),
+      button("detail", t("详情"), i.id),
     ]),
   );
 }
 function events(rows) {
   return table(
-    "操作 应用 授权编号 说明 时间",
+    t("操作|应用|授权编号|说明|时间"),
     rows.map((i) => [
       esc(verbs[i.action]),
       appName(i.app),
@@ -389,8 +428,8 @@ function events(rows) {
     ]),
   );
 }
-function modal(title, html, handler, action = "确认") {
-  dialog.classList.toggle("drawer", title === "设备详情");
+function modal(title, html, handler, action = t("确认")) {
+  dialog.classList.toggle("drawer", title === t("设备详情"));
   dialog.scrollTop = 0;
   submit = handler;
   $("problem").textContent = "";
@@ -427,16 +466,16 @@ const toggle = (label, k, v) =>
   "</label>";
 function edit(a) {
   modal(
-    a ? "配置应用" : "创建应用",
+    a ? t("配置应用") : t("创建应用"),
     field(
-      "应用名称",
+      t("应用名称"),
       "name",
       a?.name,
       "text",
-      'required maxlength="40" placeholder="示例应用 Demo"',
+      'required maxlength="40" ' + 'placeholder="' + t("示例应用 Demo") + '"',
     ) +
       field(
-        "应用 ID · 创建后不可修改",
+        t("应用 ID · 创建后不可修改"),
         "app",
         a?.app,
         "text",
@@ -445,13 +484,21 @@ function edit(a) {
           : 'required placeholder="demo-nas" pattern="[a-z0-9-]{2,48}"',
       ) +
       '<div class="split">' +
-      num("试用天数", "days", a?.days ?? 7) +
-      num("离线天数", "offline", a?.offline ?? 7, 1, 90) +
+      num(t("试用天数"), "days", a?.days ?? 7) +
+      num(t("离线天数"), "offline", a?.offline ?? 7, 1, 90) +
       "</div>" +
-      num("刷新间隔（小时）", "refresh", a?.refresh ?? 24, 1, 2160) +
-      toggle("允许新设备试用", "trial", a?.trial ?? true) +
-      toggle("允许生成授权码与新激活", "issue", a?.issue ?? true) +
-      '<details class="policy"><summary>设备信息收集策略</summary><p>设备摘要和验证时间用于授权。环境信息需客户端同意。关闭并保存会清除对应的历史信息。</p>' +
+      num(t("刷新间隔（小时）"), "refresh", a?.refresh ?? 24, 1, 2160) +
+      toggle(t("允许新设备试用"), "trial", a?.trial ?? true) +
+      toggle(t("允许生成授权码与新激活"), "issue", a?.issue ?? true) +
+      '<details class="policy">' +
+      "<summary>" +
+      t("设备信息收集策略") +
+      "</summary>" +
+      "<p>" +
+      t(
+        "设备摘要和验证时间用于授权。环境信息需客户端同意。关闭并保存会清除对应的历史信息。",
+      ) +
+      "</p>" +
       Object.entries(groups)
         .map(([k, n]) =>
           toggle(
@@ -463,9 +510,15 @@ function edit(a) {
         .join("") +
       "</details>" +
       (a
-        ? '<label>Ed25519 验签公钥<textarea readonly rows="2">' +
+        ? "<label>" +
+          t("Ed25519 验签公钥") +
+          '<textarea readonly rows="2">' +
           esc(a.publicKey) +
-          "</textarea></label><p>关闭新增不影响已绑定设备的验证。</p>"
+          "</textarea>" +
+          "</label>" +
+          "<p>" +
+          t("关闭新增不影响已绑定设备的验证。") +
+          "</p>"
         : ""),
     (p) =>
       api(a ? "edit" : "create", {
@@ -474,15 +527,17 @@ function edit(a) {
         trial: !!p.trial,
         issue: !!p.issue,
       }),
-    "保存",
+    t("保存"),
   );
 }
 function generate() {
   const available = data.apps.filter((a) => a.issue);
-  if (!available.length) return notify("请先在应用配置中允许新激活");
+  if (!available.length) return notify(t("请先在应用配置中允许新激活"));
   modal(
-    "生成授权码",
-    '<label>应用<select name="app">' +
+    t("生成授权码"),
+    "<label>" +
+      t("应用") +
+      '<select name="app">' +
       available
         .map(
           (a) =>
@@ -498,12 +553,14 @@ function generate() {
         )
         .join("") +
       "</select></label>" +
-      num("生成数量", "count", 1, 1, 100) +
-      num("有效天数 · 0 表示长期", "days", 30, 0, 36500) +
-      field("备注（可选）", "note", "", "text", 'maxlength="80"') +
-      "<p>每个码仅绑定一台设备。首次激活后计时，已有试用剩余时间将保留。</p>",
+      num(t("生成数量"), "count", 1, 1, 100) +
+      num(t("有效天数 · 0 表示长期"), "days", 30, 0, 36500) +
+      field(t("备注（可选）"), "note", "", "text", 'maxlength="80"') +
+      "<p>" +
+      t("每个码仅绑定一台设备。首次激活后计时，已有试用剩余时间将保留。") +
+      "</p>",
     (p) => api("generate", p),
-    "生成",
+    t("生成"),
   );
 }
 function details(i) {
@@ -514,28 +571,36 @@ function details(i) {
     if (i.device) ops.push("unbind");
   }
   modal(
-    "授权详情 #" + i.id,
+    t("授权详情 #") + i.id,
     "<p>" +
       appName(i.app) +
       "　" +
       badge(state(i), colors[state(i)]) +
-      "</p><p>创建时间　" +
+      "</p>" +
+      "<p>" +
+      t("创建时间　") +
       date(i.created) +
-      "</p><p>首次绑定　" +
+      "</p>" +
+      "<p>" +
+      t("首次绑定　") +
       date(i.bound) +
-      "</p><p>到期时间　" +
+      "</p>" +
+      "<p>" +
+      t("到期时间　") +
       (date(i.expires) === "—"
         ? i.days
-          ? "尚未激活"
-          : "长期"
+          ? t("尚未激活")
+          : t("长期")
         : date(i.expires)) +
-      "</p><p>备注　" +
+      "</p>" +
+      "<p>" +
+      t("备注　") +
       esc(i.note || "—") +
       "</p>" +
       (i.deviceId
         ? button(
             "device",
-            "查看关联设备 · …" + esc(i.device),
+            t("查看关联设备 · …") + esc(i.device),
             i.app + ":" + i.deviceId,
           )
         : "") +
@@ -558,17 +623,17 @@ function details(i) {
 }
 function operation(op, i) {
   const info = {
-    disable: "下次成功验证时限制使用。离线设备可用至凭证到期。",
-    enable: "恢复验证，原到期时间不变。",
-    replace: "旧码立即失效，已绑定设备保持不变。",
-    unbind: "旧码失效并释放设备，生成新码。原截止时间不变。",
+    disable: t("下次成功验证时限制使用。离线设备可用至凭证到期。"),
+    enable: t("恢复验证，原到期时间不变。"),
+    replace: t("旧码立即失效，已绑定设备保持不变。"),
+    unbind: t("旧码失效并释放设备，生成新码。原截止时间不变。"),
   };
   modal(
     verbs[op] + " #" + i.id,
     op === "note"
-      ? field("备注", "note", i.note, "text", 'maxlength="80"')
+      ? field(t("备注"), "note", i.note, "text", 'maxlength="80"')
       : op === "extend"
-        ? num("增加天数", "days", 30, 1, 3650)
+        ? num(t("增加天数"), "days", 30, 1, 3650)
         : "<p>" + info[op] + "</p>",
     (p) => api(op, { ...p, id: i.id, app: i.app, rev: i.rev }),
   );
@@ -585,20 +650,23 @@ $("editor").onsubmit = async (e) => {
     const r = await submit(p);
     if (r.codes?.length) {
       modal(
-        "授权码已生成",
-        "<p>完整授权码仅显示一次，请在关闭前保存。</p><label>共 " +
-          r.codes.length +
-          ' 个<textarea rows="6" readonly id="codes">' +
+        t("授权码已生成"),
+        "<p>" +
+          t("完整授权码仅显示一次，请在关闭前保存。") +
+          "</p>" +
+          "<label>" +
+          t("共 {n} 个").replace("{n}", r.codes.length) +
+          '<textarea rows="6" readonly id="codes">' +
           esc(r.codes.join("\n")) +
           '</textarea></label><div class="actions">' +
-          button("copy", "复制全部", "", "primary") +
-          button("download", "下载文本", "", "") +
+          button("copy", t("复制全部"), "", "primary") +
+          button("download", t("下载文本"), "", "") +
           "</div>",
         null,
       );
     } else {
       dialog.close();
-      notify("已保存");
+      notify(t("已保存"));
     }
     await load();
   } catch (e) {
@@ -654,10 +722,10 @@ document.addEventListener("click", async (e) => {
     case "copy":
       try {
         await navigator.clipboard.writeText($("codes").value);
-        b.textContent = "已复制";
+        b.textContent = t("已复制");
       } catch {
         $("codes").select();
-        b.textContent = "请手动复制";
+        b.textContent = t("请手动复制");
       }
       return;
     case "download": {
@@ -675,53 +743,53 @@ document.addEventListener("click", async (e) => {
 if (session) load().catch((e) => ($("error").textContent = e.message));
 
 const groups = {
-  versions: "应用版本与变更历史",
-  basic: "平台、设备型号与系统",
-  hardware: "硬件规格",
-  environment: "语言、时区与代理开关",
-  diagnostics: "验证状态和错误摘要",
+  versions: t("应用版本与变更历史"),
+  basic: t("平台、设备型号与系统"),
+  hardware: t("硬件规格"),
+  environment: t("语言、时区与代理开关"),
+  diagnostics: t("验证状态和错误摘要"),
 };
 const platforms = {
   nas: "NAS",
-  desktop: "桌面应用",
-  mobile: "移动应用",
-  mini_program: "小程序",
-  extension: "浏览器插件",
-  web: "网页",
-  other: "其他",
+  desktop: t("桌面应用"),
+  mobile: t("移动应用"),
+  mini_program: t("小程序"),
+  extension: t("浏览器插件"),
+  web: t("网页"),
+  other: t("其他"),
 };
 const fieldNames = {
-  platform: "平台",
-  device_type: "设备类型",
-  manufacturer: "厂商",
-  model: "型号",
-  os_name: "操作系统",
-  os_version: "系统版本",
-  os_build: "系统构建",
-  architecture: "架构",
-  deployment: "部署方式",
-  runtime: "运行框架",
-  runtime_version: "框架版本",
-  browser: "浏览器",
-  browser_version: "浏览器版本",
+  platform: t("平台"),
+  device_type: t("设备类型"),
+  manufacturer: t("厂商"),
+  model: t("型号"),
+  os_name: t("操作系统"),
+  os_version: t("系统版本"),
+  os_build: t("系统构建"),
+  architecture: t("架构"),
+  deployment: t("部署方式"),
+  runtime: t("运行框架"),
+  runtime_version: t("框架版本"),
+  browser: t("浏览器"),
+  browser_version: t("浏览器版本"),
   manifest_version: "Manifest",
-  host: "宿主平台",
-  host_version: "宿主版本",
-  base_library: "基础库",
-  distribution: "分发环境",
-  cpu_model: "处理器",
-  cpu_cores: "核心数",
-  memory_bucket: "内存范围",
-  virtualized: "虚拟化",
-  timezone: "时区",
-  locale: "系统语言",
-  app_language: "应用语言",
-  proxy_enabled: "配置代理",
-  app_version: "应用版本",
-  build_number: "构建号",
-  release_channel: "发布渠道",
-  install_channel: "安装来源",
-  sdk_version: "SDK 版本",
+  host: t("宿主平台"),
+  host_version: t("宿主版本"),
+  base_library: t("基础库"),
+  distribution: t("分发环境"),
+  cpu_model: t("处理器"),
+  cpu_cores: t("核心数"),
+  memory_bucket: t("内存范围"),
+  virtualized: t("虚拟化"),
+  timezone: t("时区"),
+  locale: t("系统语言"),
+  app_language: t("应用语言"),
+  proxy_enabled: t("配置代理"),
+  app_version: t("应用版本"),
+  build_number: t("构建号"),
+  release_channel: t("发布渠道"),
+  install_channel: t("安装来源"),
+  sdk_version: t("SDK 版本"),
 };
 let platform = "",
   serial = 0,
@@ -732,8 +800,8 @@ function select(label, id, values, chosen) {
     label +
     '" id="' +
     id +
-    '"><option value="">全部' +
-    label +
+    '"><option value="">' +
+    (id === "platform" ? t("全部平台") : t("全部验证结果")) +
     "</option>" +
     Object.entries(values)
       .map(
@@ -752,19 +820,40 @@ function select(label, id, values, chosen) {
 }
 function devicePage(options) {
   view.innerHTML =
-    '<div class="panel"><div class="filters"><input aria-label="搜索设备" id="query" placeholder="设备后缀、型号、系统或版本" value="' +
+    '<div class="panel">' +
+    '<div class="filters">' +
+    "<input " +
+    'aria-label="' +
+    t("搜索设备") +
+    '" id="query" placeholder="' +
+    t("设备后缀、型号、系统或版本") +
+    '" value="' +
     esc(query) +
-    '"><select aria-label="应用" id="filter"><option value="">全部应用</option>' +
+    '">' +
+    '<select aria-label="' +
+    t("应用") +
+    '" id="filter">' +
+    '<option value="">' +
+    t("全部应用") +
+    "</option>" +
     options +
     "</select>" +
-    select("平台", "platform", platforms, platform) +
+    select(t("平台"), "platform", platforms, platform) +
     select(
-      "验证结果",
+      t("验证结果"),
       "status",
-      { ok: "成功", error: "异常", unknown: "暂无记录" },
+      { ok: t("成功"), error: t("异常"), unknown: t("暂无记录") },
       status,
     ) +
-    '</div><div id="results"></div></div><p class="hint">每个应用独立识别设备。最近验证反映授权连接情况，不能代表实际使用时长。</p>';
+    "</div>" +
+    '<div id="results">' +
+    "</div>" +
+    "</div>" +
+    '<p class="hint">' +
+    t(
+      "每个应用独立识别设备。最近验证反映授权连接情况，不能代表实际使用时长。",
+    ) +
+    "</p>";
   for (const id of ["query", "filter", "platform", "status"])
     $(id).oninput = () => {
       query = $("query").value;
@@ -781,10 +870,10 @@ function devicePage(options) {
 const joinInfo = (...v) => esc(v.filter((x) => x).join(" ") || "—");
 const verifyBadge = (d) =>
   !d.status
-    ? badge("暂无记录", "muted")
+    ? badge(t("暂无记录"), "muted")
     : d.status === "OK"
-      ? badge("成功", "ok")
-      : badge("异常", "bad");
+      ? badge(t("成功"), "ok")
+      : badge(t("异常"), "bad");
 async function deviceResults() {
   if (page !== 4 || !session) return;
   const ticket = ++serial;
@@ -799,13 +888,13 @@ async function deviceResults() {
     if (ticket !== serial || page !== 4 || !session) return;
     $("results").innerHTML =
       table(
-        "设备 应用 平台与系统 应用版本 最近请求 验证结果 操作",
+        t("设备|应用|平台与系统|应用版本|最近请求|验证结果|操作"),
         res.devices.map((d) => {
           const b = d.info.basic || {},
             v = d.info.version || {};
           return [
             "<strong>" +
-              esc(b.model || b.browser || b.host || "未上报型号") +
+              esc(b.model || b.browser || b.host || t("未上报型号")) +
               "</strong><small>…" +
               esc(d.suffix) +
               "</small>",
@@ -817,15 +906,16 @@ async function deviceResults() {
             joinInfo(v.app_version, v.build_number),
             date(d.seen),
             verifyBadge(d),
-            button("device", "详情", d.app + ":" + d.id),
+            button("device", t("详情"), d.app + ":" + d.id),
           ];
         }),
       ) +
-      '<div class="pager"><small>第 ' +
-      (index + 1) +
-      " 页</small>" +
-      (index ? button("devicePrev", "上一页") : "") +
-      (res.more ? button("deviceNext", "下一页") : "") +
+      '<div class="pager">' +
+      "<small>" +
+      t("第 {n} 页").replace("{n}", index + 1) +
+      "</small>" +
+      (index ? button("devicePrev", t("上一页")) : "") +
+      (res.more ? button("deviceNext", t("下一页")) : "") +
       "</div>";
   } catch (e) {
     if (ticket === serial && page === 4 && $("results"))
@@ -849,10 +939,10 @@ async function deviceDetails(key) {
   if (!session) return;
   const link = data.items.find((i) => i.id === d.license && i.app === app);
   const info = Object.entries({
-    basic: "运行环境",
-    version: "应用信息",
-    hardware: "硬件规格",
-    environment: "语言与网络",
+    basic: t("运行环境"),
+    version: t("应用信息"),
+    hardware: t("硬件规格"),
+    environment: t("语言与网络"),
   })
     .map(([g, title]) =>
       pairs(
@@ -863,15 +953,15 @@ async function deviceDetails(key) {
             ? platforms[v]
             : typeof v === "boolean"
               ? v
-                ? "是"
-                : "否"
+                ? t("是")
+                : t("否")
               : v,
         ]),
       ),
     )
     .join("");
   modal(
-    "设备详情",
+    t("设备详情"),
     '<div class="row"><strong>' +
       appName(app) +
       " · …" +
@@ -882,34 +972,36 @@ async function deviceDetails(key) {
       (link
         ? button(
             "detail",
-            "关联授权 #" + d.license + " · " + state(link) + " ›",
+            t("关联授权 #") + d.license + " · " + state(link) + " ›",
             d.license,
           )
-        : "<p>暂无关联授权</p>") +
+        : "<p>" + t("暂无关联授权") + "</p>") +
       (info ||
-        "<p>尚无可选设备信息。旧客户端或关闭收集时仅展示授权记录。</p>") +
-      pairs("验证记录", [
-        ["首次登记", date(d.first)],
-        ["最近请求", date(d.seen)],
-        ["最近成功", date(d.verified)],
-        ["验证次数", d.checks],
+        "<p>" +
+          t("尚无可选设备信息。旧客户端或关闭收集时仅展示授权记录。") +
+          "</p>") +
+      pairs(t("验证记录"), [
+        [t("首次登记"), date(d.first)],
+        [t("最近请求"), date(d.seen)],
+        [t("最近成功"), date(d.verified)],
+        [t("验证次数"), d.checks],
         ...(d.status
           ? [
-              ["最近结果", d.status],
-              ["失败 / 连续失败", d.failures + " / " + d.consecutive],
+              [t("最近结果"), d.status],
+              [t("失败 / 连续失败"), d.failures + " / " + d.consecutive],
             ]
           : []),
       ]) +
       pairs(
-        "版本变更 · 最近 30 条",
+        t("版本变更 · 最近 30 条"),
         d.versions.map((v) => [
           date(v.at),
           [v.version, v.build].filter(Boolean).join(" · "),
         ]),
       ) +
       pairs(
-        "验证失败 · 近 30 天",
-        d.errors.map((e) => [e.code, e.count + " 次 · " + date(e.at)]),
+        t("验证失败 · 近 30 天"),
+        d.errors.map((e) => [e.code, e.count + t(" 次 · ") + date(e.at)]),
       ),
     null,
   );

@@ -169,12 +169,15 @@ async fn main() -> Result<()> {
             fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
         }
         private(&file, random(32).as_bytes())?;
-        println!("管理员密钥已写入 {}，请妥善保管。", file.display());
+        println!(
+            "Admin key saved to {}. Keep it private. / 管理员密钥已写入该文件，请妥善保管。",
+            file.display()
+        );
         return Ok(());
     }
     ensure!(
         fs::metadata(&dir)?.permissions().mode() & 0o077 == 0,
-        "授权数据目录权限应为 0700"
+        "Data directory permissions must be 0700 / 授权数据目录权限应为 0700"
     );
     let secret = fs::read_to_string(file)?;
     ensure!(secret.trim().len() >= 40, "invalid admin.key");
@@ -207,6 +210,15 @@ async fn main() -> Result<()> {
                 (
                     [("content-type", "text/javascript")],
                     include_str!("../web/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/i18n.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript")],
+                    include_str!("../web/i18n.js"),
                 )
             }),
         )

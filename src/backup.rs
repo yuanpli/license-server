@@ -15,6 +15,7 @@ const TABLES: &[&str] = &[
     "devices",
     "device_versions",
     "verification_errors",
+    "issuance",
 ];
 const MAGIC: &[u8] = b"LSBACKUP1";
 const LIMIT: usize = 64 * 1024 * 1024;
@@ -80,7 +81,8 @@ fn export(dir: &Path, password: &str) -> Result<Vec<u8>> {
         Ed25519KeyPair::from_pkcs8(&bytes).map_err(|_| anyhow!("invalid signing key"))?;
         keys.insert(app, B64.encode(bytes));
     }
-    let mut data = serde_json::to_vec(&keys)?;
+    let mut data =
+        serde_json::to_vec(&json!({"keys":keys,"format":2,"version":VERSION,"created":now()}))?;
     for table in TABLES {
         let mut stmt = tx.prepare(&format!("SELECT * FROM {table}"))?;
         let count = stmt.column_count();
@@ -138,7 +140,13 @@ fn decrypt<'a>(file: &'a mut [u8], password: &str) -> Result<&'a [u8]> {
 
 fn populate(dir: &Path, data: &[u8]) -> Result<Connection> {
     let mut lines = data.split(|b| *b == b'\n');
-    let mut keys: BTreeMap<String, String> = serde_json::from_slice(lines.next().unwrap())?;
+    let mut header: Value = serde_json::from_slice(lines.next().unwrap())?;
+    let mut keys: BTreeMap<String, String> = if header["format"].is_number() {
+        ensure!(header["format"] == 2, "unknown backup version");
+        serde_json::from_value(header["keys"].take())?
+    } else {
+        serde_json::from_value(header)?
+    };
     let mut db = Connection::open(dir.join("license.db"))?;
     db.execute_batch(include_str!("schema.sql"))?;
     let tx = db.transaction()?;
@@ -195,20 +203,63 @@ fn populate(dir: &Path, data: &[u8]) -> Result<Connection> {
 }
 
 // The root admin key never moves. A single rename switches the database and all keys together.
-fn restore(state: &Shared, root: &Path, session: &str, data: &[u8]) -> Result<()> {
+fn counts(db: &Connection) -> Result<Value> {
+    Ok(db.query_row("SELECT (SELECT count(*) FROM apps),(SELECT count(*) FROM licenses),(SELECT count(*) FROM devices)",[],|r|Ok(json!({"apps":r.get::<_,i64>(0)?,"licenses":r.get::<_,i64>(1)?,"devices":r.get::<_,i64>(2)?})))?)
+}
+fn snapshot(root: &Path, dir: &Path) -> Result<()> {
+    let key = root.join("recovery.key");
+    if !key.try_exists()? {
+        private(&key, random(32).as_bytes())?;
+    }
+    let password = fs::read_to_string(key)?;
+    ensure!(password.trim().len() >= 40, "invalid recovery.key");
+    let file = root.join(format!("before-restore-{}-{}.lsbak", now(), random(8)));
+    let data = export(dir, password.trim())?;
+    private(&file, &data)?;
+    fs::File::open(root)?.sync_all()?;
+    Ok(())
+}
+fn restore(
+    state: &Shared,
+    root: &Path,
+    session: &str,
+    data: &[u8],
+    preview: Option<&str>,
+) -> Result<Value> {
     let name = format!("restore-{}-{}", now(), random(12));
     let dir = root.join(&name);
     let pointer = root.join(format!("{name}.tmp"));
     fs::DirBuilder::new().mode(0o700).create(&dir)?;
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<Value> {
         let db = populate(&dir, data)?;
+        let fingerprint = B64.encode(digest::digest(&digest::SHA256, data));
+        let ticket = |s: &Service| {
+            hash(&format!(
+                "{session}:{fingerprint}:{}:{}",
+                s.dir.display(),
+                s.db.total_changes()
+            ))
+        };
+        if preview.is_none() {
+            let meta: Value = serde_json::from_slice(data.split(|b| *b == b'\n').next().unwrap())?;
+            let s = state.lock().unwrap();
+            return Ok(
+                json!({"preview":ticket(&s),"current":counts(&s.db)?,"incoming":counts(&db)?,
+                "created":meta["created"].as_i64(),"version":meta["version"].as_str().filter(|_|meta["format"]==2).unwrap_or("0.1.x")}),
+            );
+        }
+        let active = {
+            let mut s = state.lock().unwrap();
+            check(preview == Some(ticket(&s).as_str()), "STALE_PREVIEW")?;
+            ensure!(security::identity(&s, session).is_some(), "expired session");
+            s.maintenance = true;
+            s.dir.clone()
+        };
+        snapshot(root, &active)?;
         fs::File::open(&dir)?.sync_all()?;
         private(&pointer, name.as_bytes())?;
         let mut s = state.lock().unwrap();
-        ensure!(
-            s.sessions.get(session).is_some_and(|end| *end > now()),
-            "session expired"
-        );
+        ensure!(security::identity(&s, session).is_some(), "session expired");
         fs::rename(&pointer, root.join("CURRENT"))?;
         s.db = db;
         s.dir = dir.clone();
@@ -216,9 +267,12 @@ fn restore(state: &Shared, root: &Path, session: &str, data: &[u8]) -> Result<()
         if let Err(e) = fs::File::open(root).and_then(|f| f.sync_all()) {
             eprintln!("backup directory sync failed: {e}");
         }
-        Ok(())
+        Ok(json!({"restored":true}))
     })();
-    if result.is_err() {
+    if preview.is_some() {
+        state.lock().unwrap().maintenance = false;
+    }
+    if result.is_err() || preview.is_none() {
         let _ = fs::remove_file(pointer);
         let _ = fs::remove_dir_all(dir);
     }
@@ -232,14 +286,19 @@ struct Options {
     password: String,
     #[serde(default)]
     replace: bool,
+    preview: Option<String>,
 }
 
 pub async fn handle(State(state): State<Shared>, h: HeaderMap, body: Body) -> Response {
     let session = session_id(&h);
     {
         let mut s = state.lock().unwrap();
-        if !s.sessions.get(&session).is_some_and(|end| *end > now()) {
+        let Some((name, role)) = security::identity(&s, &session) else {
             return err(StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED");
+        };
+        if role != "admin" {
+            security::audit(&s.security, &name, "backup", "denied");
+            return err(StatusCode::FORBIDDEN, "FORBIDDEN");
         }
         if !s.allowed("backup".into(), 10) {
             return err(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMIT");
@@ -267,16 +326,21 @@ pub async fn handle(State(state): State<Shared>, h: HeaderMap, body: Body) -> Re
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let s = state.lock().unwrap();
-        if !s.sessions.get(&session).is_some_and(|end| *end > now()) {
+        let Some((actor, role)) = security::identity(&s, &session) else {
             return err(StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED");
-        }
-        if hash(opts.token.trim()) != s.secret {
+        };
+        let op = match opts.op.as_str() {
+            "export" | "preview" | "import" => opts.op.as_str(),
+            _ => "backup",
+        };
+        if role != "admin" || !security::reauth(&s, &actor, &opts.token) {
+            security::audit(&s.security, &actor, op, "denied");
             return err(StatusCode::FORBIDDEN, "LOGIN_FAILED");
         }
         let dir = s.dir.clone();
         let root = s.root.clone();
         drop(s);
-        match opts.op.as_str() {
+        let response = match op {
             "export" if bytes.len() == i + 1 => match export(&dir, &opts.password) {
                 Ok(file) => (
                     [
@@ -288,22 +352,108 @@ pub async fn handle(State(state): State<Shared>, h: HeaderMap, body: Body) -> Re
                     .into_response(),
                 Err(e) => serve(Err(e)),
             },
-            "import" if opts.replace => {
+            "preview" | "import" if op == "preview" || (opts.replace && opts.preview.is_some()) => {
                 let mut file = bytes[i + 1..].to_vec();
+                let proof = if op == "import" {
+                    opts.preview.as_deref()
+                } else {
+                    None
+                };
                 match decrypt(&mut file, &opts.password)
-                    .and_then(|data| restore(&state, &root, &session, data))
+                    .and_then(|data| restore(&state, &root, &session, data, proof))
                 {
-                    Ok(()) => Json(json!({"restored":true})).into_response(),
+                    Ok(v) => Json(v).into_response(),
+                    Err(e) if e.to_string() == "client:STALE_PREVIEW" => {
+                        err(StatusCode::CONFLICT, "STALE_PREVIEW")
+                    }
                     Err(_) => err(StatusCode::BAD_REQUEST, "INVALID_BACKUP"),
                 }
             }
             _ => err(StatusCode::BAD_REQUEST, "INVALID_BACKUP"),
-        }
+        };
+        security::audit(
+            &state.lock().unwrap().security,
+            &actor,
+            op,
+            if response.status().is_success() {
+                "ok"
+            } else {
+                "failed"
+            },
+        );
+        response
     })
     .await
     .unwrap_or_else(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "SERVER_ERROR"))
 }
 
+// Run from a timer under the service user. Never accept passwords in argv.
+pub fn command(root: &Path, args: &[String]) -> Result<()> {
+    let security = security::open(root)?;
+    let op = args[0].as_str();
+    let run = || -> Result<()> {
+        if op == "prune" {
+            let days = args.get(1).ok_or(anyhow!("prune DAYS"))?.parse::<u64>()?;
+            ensure!((1..=3650).contains(&days), "invalid retention");
+            for entry in fs::read_dir(root)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if name.starts_with("before-restore-")
+                    && name.ends_with(".lsbak")
+                    && entry.file_type()?.is_file()
+                    && entry.metadata()?.modified()?.elapsed()?.as_secs() >= days * 86400
+                {
+                    fs::remove_file(entry.path())?;
+                }
+            }
+            return Ok(());
+        }
+        let filename = PathBuf::from(args.get(1).ok_or(anyhow!("backup|drill FILE"))?);
+        let path = std::env::var_os("LICENSE_BACKUP_PASSWORD_FILE")
+            .ok_or(anyhow!("set LICENSE_BACKUP_PASSWORD_FILE"))?;
+        ensure!(
+            fs::metadata(&path)?.permissions().mode() & 0o077 == 0,
+            "password file must be private"
+        );
+        let secret = fs::read_to_string(path)?;
+        let password = secret.trim_end_matches(['\n', '\r']);
+        ensure!(
+            password.chars().count() >= 12 && password.len() <= 1024,
+            "invalid password length"
+        );
+        if op == "backup" {
+            let dir = active_dir(root)?;
+            let bytes = export(&dir, password)?;
+            ensure!(active_dir(root)? == dir, "restore in progress");
+            private(&filename, &bytes)?;
+        } else {
+            ensure!(
+                fs::metadata(&filename)?.len() <= LIMIT as u64,
+                "backup too large"
+            );
+            let mut bytes = fs::read(filename)?;
+            let data = decrypt(&mut bytes, password)?;
+            let dir = root.join(format!("drill-{}", random(12)));
+            fs::DirBuilder::new().mode(0o700).create(&dir)?;
+            let result = populate(&dir, data).and_then(|db| counts(&db));
+            fs::remove_dir_all(&dir)?;
+            println!("{}", result?);
+        }
+        Ok(())
+    };
+    let result = run();
+    audit_result(&security, op, &result);
+    result
+}
+fn audit_result(db: &Connection, op: &str, result: &Result<()>) {
+    security::audit(
+        db,
+        "local",
+        op,
+        if result.is_ok() { "ok" } else { "failed" },
+    );
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,8 +466,9 @@ mod tests {
             db: Connection::open_in_memory()?,
             root: root.clone(),
             dir: root.clone(),
-            secret: String::new(),
-            sessions: HashMap::from([("test".into(), now() + 60)]),
+            security: Connection::open_in_memory()?,
+            maintenance: false,
+            sessions: HashMap::new(),
             limits: HashMap::new(),
         }));
         for rows in [
@@ -326,10 +477,9 @@ mod tests {
             "{}\n[\"unknown\",1]",
             "{\"demo\":\"invalid\"}\n[\"apps\",\"demo\",\"Demo\",7,7,24,1,1,1]",
         ] {
-            assert!(restore(&state, &root, "test", rows.as_bytes()).is_err());
+            assert!(restore(&state, &root, "test", rows.as_bytes(), None).is_err());
             assert_eq!(active_dir(&root)?, root);
             assert_eq!(fs::read_dir(&root)?.count(), 0);
-            assert!(state.lock().unwrap().sessions.contains_key("test"));
         }
         fs::remove_dir(root)?;
         Ok(())

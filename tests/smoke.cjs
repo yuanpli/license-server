@@ -70,7 +70,9 @@ let browser;
       .waitFor();
     await page.locator("[name=token]").fill("wrong");
     await click("Sign in");
-    await page.getByText("Incorrect admin key").waitFor();
+    await page
+      .getByText("Incorrect account, key or verification code")
+      .waitFor();
     await click("简体中文");
     await page.getByText("登录控制台").waitFor();
     assert.equal(await page.inputValue("[name=token]"), "wrong");
@@ -169,7 +171,7 @@ let browser;
   assert.equal((await verify(a, "trial", {}, "other")).status, "OK");
   const {
     codes: [code],
-  } = await rpc("generate", { app, count: 1, days: 30 });
+  } = await rpc("generate", { app, count: 1, days: 30, order_id: "order-1" });
   assert.equal(
     (await verify(a, "activate", { code }, "other")).status,
     "INVALID_LICENSE",
@@ -186,7 +188,7 @@ let browser;
   assert.equal((await verify(d, "refresh", { id })).status, "OK");
   assert.equal((await verify(d, "trial")).status, "REVOKED");
   async function act(op) {
-    const list = await rpc("list");
+    const list = await rpc("licenses", { id });
     assert(!JSON.stringify(list).includes(code));
     return rpc(op, {
       app,
@@ -423,7 +425,16 @@ let browser;
     );
     await p.locator("#filter").selectOption(app);
     await p.locator("#status").selectOption({ label: "已停用" });
+    const filtered = p.waitForResponse(
+      (r) => r.request().postDataJSON()?.query === "demo",
+    );
     await p.locator("#query").fill("demo");
+    await filtered;
+    await p
+      .locator("#results .badge")
+      .filter({ hasText: "已停用" })
+      .first()
+      .waitFor();
     await switchLanguage("English", "Licenses");
     assert.equal(await p.inputValue("#filter"), app);
     assert.equal(await p.inputValue("#query"), "demo");
@@ -470,6 +481,7 @@ let browser;
     await p.locator("[name=file]").setInputFiles(await download.path());
     await p.locator("#editor [name=token]").fill(token);
     await p.locator("[name=password]").fill(pass);
+    await press("Preview restore");
     await p.locator("[name=replace]").check();
     await press("Replace all data");
     await p.locator("#login").waitFor();
@@ -479,6 +491,27 @@ let browser;
       await (await send(admin + "/admin", { op: "login", token })).json()
     ).session;
     console.log("PASS mobile backup download and restore");
+    for (const status of [404, 413, 502]) {
+      await p.route("**/admin/backup", (route) =>
+        route.fulfill({
+          status,
+          contentType: "text/html",
+          body: "<html>gateway</html>",
+        }),
+      );
+      await press("Backups");
+      await press("Export backup");
+      await p.locator("#editor [name=token]").fill(token);
+      await p.locator("[name=password]").fill(pass);
+      await p.locator("[name=repeat]").fill(pass);
+      await press("Download backup");
+      await p
+        .locator("#problem")
+        .filter({ hasText: "HTTP " + status })
+        .waitFor();
+      await press("Cancel");
+      await p.unroute("**/admin/backup");
+    }
     await p.getByText("Sign out", { exact: true }).click();
     await p.locator("#login").waitFor();
     console.log("PASS mobile and logout");
@@ -517,6 +550,40 @@ let browser;
   assert.deepEqual((await detail()).versions, []);
   console.log("PASS collection policy, opt-out and removal");
   const { once } = require("node:events");
+  const order = {
+    app,
+    count: 2,
+    days: 10,
+    order_id: "retry-1",
+    idempotency_key: "request-1",
+  };
+  const both = await Promise.all([
+    rpc("generate", order),
+    rpc("generate", order),
+  ]);
+  assert.deepEqual(both[0].ids, both[1].ids);
+  assert.equal(both[0].codes.length + both[1].codes.length, 2);
+  assert.equal(
+    (
+      await send(
+        admin + "/admin",
+        { op: "generate", ...order, days: 11 },
+        session,
+      )
+    ).status,
+    400,
+  );
+  assert.equal(
+    (
+      await send(
+        admin + "/admin",
+        { op: "generate", ...order, order_id: "other" },
+        session,
+      )
+    ).status,
+    400,
+  );
+  console.log("PASS concurrent idempotent issuance and conflicts");
   const password = rand(24);
   const backup = (url, auth, options, file = Buffer.alloc(0)) =>
     fetch(url + "/admin/backup", {
@@ -541,11 +608,16 @@ let browser;
   const deviceBefore = await detail();
   assert(deviceBefore.versions.length && deviceBefore.errors.length);
   await rpc("generate", {
+    order_id: "batch-2",
     app,
     count: 100,
     days: 30,
     note: "迁移测试".repeat(10),
   });
+  const firstPage = await rpc("licenses");
+  assert.equal(firstPage.items.length, 12);
+  const nextPage = await rpc("licenses", { cursor: firstPage.items.at(-1).id });
+  assert(nextPage.items.every((x) => x.id < firstPage.items.at(-1).id));
   const before = await rpc("list");
   const snapshot = await backup(admin, session, { op: "export", token });
   assert.equal(snapshot.status, 200);
@@ -578,14 +650,23 @@ let browser;
     bad[bad.length - 1] ^= 1;
     for (const [options, bytes] of [
       [{ ...opts, replace: false }, file],
-      [{ ...opts, password: rand(24) }, file],
-      [opts, bad],
-      [opts, file.subarray(0, 12)],
+      [{ ...opts, op: "preview", password: rand(24) }, file],
+      [{ ...opts, op: "preview" }, bad],
+      [{ ...opts, op: "preview" }, file.subarray(0, 12)],
     ]) {
       assert.equal((await backup(dest, auth, options, bytes)).status, 400);
       assert(!fs.existsSync(targetEnv.LICENSE_DATA + "/CURRENT"));
     }
-    assert.equal((await backup(dest, auth, opts, file)).status, 200);
+    const preview = await (
+      await backup(dest, auth, { ...opts, op: "preview" }, file)
+    ).json();
+    assert.equal(preview.current.apps, 0);
+    assert.equal(preview.incoming.apps, 2);
+    assert.equal(
+      (await backup(dest, auth, { ...opts, preview: preview.preview }, file))
+        .status,
+      200,
+    );
     assert.equal(
       (await send(dest + "/admin", { op: "list" }, auth)).status,
       401,
@@ -597,8 +678,13 @@ let browser;
     const restored = await (
       await send(dest + "/admin", { op: "list" }, await login())
     ).json();
-    for (const name of ["apps", "items", "events"])
+    for (const name of ["apps", "metrics", "events"])
       assert.deepEqual(restored[name], before[name]);
+    const replay = await (
+      await send(dest + "/admin", { op: "generate", ...order }, await login())
+    ).json();
+    assert.equal(replay.replayed, true);
+    assert.deepEqual(replay.ids, both[0].ids);
     const deviceAfter = await (
       await send(
         dest + "/admin",
@@ -614,10 +700,36 @@ let browser;
     target.kill();
     await once(target, "exit");
   }
+  const previewBackup = async () =>
+    (
+      await (
+        await backup(admin, session, { op: "preview", token }, file)
+      ).json()
+    ).preview;
+  const stale = await previewBackup();
   await act("disable");
   assert.equal(
-    (await backup(admin, session, { op: "import", token, replace: true }, file))
-      .status,
+    (
+      await backup(
+        admin,
+        session,
+        { op: "import", token, replace: true, preview: stale },
+        file,
+      )
+    ).status,
+    409,
+  );
+  assert.equal((await rpc("licenses", { id })).items[0].disabled, true);
+  const preview = await previewBackup();
+  assert.equal(
+    (
+      await backup(
+        admin,
+        session,
+        { op: "import", token, replace: true, preview },
+        file,
+      )
+    ).status,
     200,
   );
   assert.equal(
@@ -628,6 +740,25 @@ let browser;
   assert.equal((await verify(a, "trial", {}, app, nonce)).status, "REPLAY");
   console.log(
     "PASS restore over live data, signing continuity and nonce history",
+  );
+  const safety = fs
+    .readdirSync(dir)
+    .find((f) => f.startsWith("before-restore-"));
+  assert(safety);
+  const drillEnv = {
+    ...env,
+    LICENSE_BACKUP_PASSWORD_FILE: dir + "/recovery.key",
+  };
+  assert(
+    JSON.parse(
+      execFileSync(bin, ["drill", dir + "/" + safety], { env: drillEnv }),
+    ).apps === 2,
+  );
+  execFileSync(bin, ["backup", dir + "/scheduled.lsbak"], { env: drillEnv });
+  assert(
+    JSON.parse(
+      execFileSync(bin, ["drill", dir + "/scheduled.lsbak"], { env: drillEnv }),
+    ).licenses > 100,
   );
   const ended = once(proc, "exit");
   proc.kill();
@@ -643,8 +774,11 @@ let browser;
       state.apps.find((x) => x.app === app).publicKey,
       keys.find((x) => x.app === app).publicKey,
     );
+    const licenses = await (
+      await send(url, { op: "licenses", id }, auth.session)
+    ).json();
     assert.equal(
-      state.items.find((x) => x.id === id).expires,
+      licenses.items.find((x) => x.id === id).expires,
       expires + 259200,
     );
     console.log("PASS restart persistence");

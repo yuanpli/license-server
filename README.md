@@ -1,8 +1,10 @@
-# License Server 0.1.1
+# License Server 0.2.0
 
-English · [简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Storage decision](docs/storage.md)
+English · [简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Storage decision](docs/storage.md) · [v0.2 operations](docs/operations.md)
 
-License Server manages licenses for multiple apps on Linux and macOS. A single Rust binary embeds the English and Simplified Chinese web console. SQLite stores licenses and audit records. This release targets small private betas run by one operator with one server instance and one administrator. It does not process payments.
+License Server manages licenses for multiple apps on Linux and macOS. A single Rust binary embeds the English and Simplified Chinese web console. SQLite stores licenses and audit records. A single operator can run one instance with multiple admin and viewer accounts and optional two-factor authentication. It does not process payments.
+
+**Upgrade notice** — Client verification stays on v1. Admin integrations need an order ID or idempotency key for generation, the licenses operation for pagination and a preview before import. Read the [upgrade and rollback guide](docs/operations.md) before switching. Scheduled and remote backups are opt-in.
 
 ## Features
 
@@ -24,7 +26,7 @@ cargo build --locked --release
 
 Open http://127.0.0.1:9081 and sign in with the random key from `data/admin.key`. The console defaults to Simplified Chinese for Chinese browser locales and English otherwise. Select **English** or **简体中文** on the sign-in screen or in the console to switch. The browser remembers your choice. Switching languages keeps you signed in on the current page with your filters and search text intact.
 
-Keep the key out of chats, screenshots and URLs. The browser stores the session token in the current tab for up to eight hours. Signing out or restarting the service invalidates it. To rotate the admin key, stop the server, move the old `admin.key` to secure storage, run `init` again and restart. Leave app signing keys in place.
+Keep the key out of chats, screenshots and URLs. The browser stores the session token in the current tab for up to eight hours. Signing out or restarting the service invalidates it. Run `license-server account rotate admin` as the service user to rotate the default key. Leave app signing keys in place.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -38,7 +40,7 @@ Keep the key out of chats, screenshots and URLs. The browser stores the session 
 2. In **Licenses**, generate 1–100 codes. Set validity to 0 for perpetual licenses. Copy or download the codes before closing the dialog and protect the file. If you lose a code, reissue it to invalidate the old one immediately. Reissuing alone keeps the device binding.
 3. Search by ID, code ending, note or device suffix. Open **Details** to disable, enable, extend or annotate a license. For transfers, verify the user before choosing **Unbind and reissue**. The first activation and expiration dates stay unchanged. The old device may continue offline until its lease ends.
 4. Each device gets one trial per app. First activation adds any remaining trial time for the same device key. Converted trials cannot be claimed again. Disabling new trials or activations leaves existing bindings valid. Extensions start from now for expired licenses and add days to the term for unused codes.
-5. **Activity** shows the last 500 successful changes. Refresh to get the latest state. **Devices** uses server-side pagination and supports filters by app, platform, last result and keyword. Open **Details** for device information and the linked license. The license list loads all records and paginates locally. Move it to server-side pagination and load-test before scaling up.
+5. **Activity** shows the last 500 successful changes. Refresh to get the latest state. **Devices** uses server-side pagination and supports filters by app, platform, last result and keyword. Open **Details** for device information and the linked license. The license list uses server-side cursor pagination.
 
 ## Integrate a client
 
@@ -90,7 +92,7 @@ Use an SSH tunnel such as `ssh -N -L 19081:127.0.0.1:9081 user@host` and open ht
 
 1. Connect locally or through an SSH tunnel. Open **Backups → Export backup**, re-enter the local admin key and confirm a separate strong password of at least 12 characters. Download the `.lsbak` file. Store the password separately. Lost passwords cannot be recovered. Online exports use a consistent SQLite snapshot.
 2. For migration, pause writes and verification traffic before the final export. Run the same backup-capable build on the destination. Run `init` for a new instance or export the current data on an existing one. Import replaces everything in the active database. Later changes are lost and an older snapshot can reinstate revoked licenses.
-3. Choose **Import backup**, select a trusted file, enter the **destination admin key** and **original backup password**, check the confirmation box and select **Replace all data**. The server checks the staged database, references and signing keys before switching. Failed validation leaves the current data active. Success invalidates all admin sessions. Sign in again, compare public keys, device bindings and expiration dates, and refresh a license from an existing client before routing traffic to the destination.
+3. Choose **Import backup**, select a trusted file, enter the **destination admin key** and **original backup password**, select **Preview restore**, review the counts, check the confirmation box and select **Replace all data**. The server checks the staged database, references and signing keys before switching. Failed validation leaves the current data active. Success invalidates all admin sessions. Sign in again, compare public keys, device bindings and expiration dates, and refresh a license from an existing client before routing traffic to the destination.
 
 The encrypted file includes all apps and private signing keys, licenses, full audit and replay records, devices, policies, version history and error summaries. It excludes `admin.key`, sessions and deployment configuration. Backups use PBKDF2-HMAC-SHA256 and AES-256-GCM. The encrypted file limit is 64 MiB. Allow enough memory and disk space. Keep the admin-only endpoint private and never log request bodies.
 
@@ -103,6 +105,7 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --locked
+python3 tests/operations.py
 node tests/smoke.cjs
 UI=1 node tests/smoke.cjs
 ```

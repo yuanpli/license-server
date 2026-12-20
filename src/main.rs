@@ -27,7 +27,9 @@ use std::{
 mod admin;
 mod backup;
 mod devices;
+mod security;
 mod verify;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DAY: i64 = 86400;
 fn now() -> i64 {
     SystemTime::now()
@@ -57,15 +59,19 @@ struct Service {
     db: Connection,
     root: PathBuf,
     dir: PathBuf,
-    secret: String,
-    sessions: HashMap<String, i64>,
+    security: Connection,
+    maintenance: bool,
+    sessions: HashMap<String, security::Session>,
     limits: HashMap<String, (i64, i64)>,
 }
 type Shared = Arc<Mutex<Service>>;
+fn load_key(dir: &std::path::Path, app: &str) -> Result<Ed25519KeyPair> {
+    Ed25519KeyPair::from_pkcs8(&fs::read(dir.join(format!("app-{app}.key")))?)
+        .map_err(|_| anyhow!("invalid key"))
+}
 impl Service {
     fn key(&self, app: &str) -> Result<Ed25519KeyPair> {
-        Ed25519KeyPair::from_pkcs8(&fs::read(self.dir.join(format!("app-{app}.key")))?)
-            .map_err(|_| anyhow!("invalid key"))
+        load_key(&self.dir, app)
     }
     fn allowed(&mut self, id: String, n: i64) -> bool {
         let t = now() / 60;
@@ -123,29 +129,64 @@ async fn manage(
     h: HeaderMap,
     Json(p): Json<Value>,
 ) -> Response {
-    let mut s = s.lock().unwrap();
-    let t = now();
-    s.sessions.retain(|_, end| *end > t);
-    if p["op"] == "login" {
-        if !s.allowed(format!("login{}", addr.ip()), 10) {
-            return err(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMIT");
+    tokio::task::spawn_blocking(move || {
+        let mut s = s.lock().unwrap();
+        let t = now();
+        s.sessions.retain(|_, v| v.until > t);
+        if p["op"] == "login" {
+            if !s.allowed(format!("login{}", addr.ip()), 10) {
+                return err(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMIT");
+            }
+            return security::login(&mut s, &p);
         }
-        if hash(p["token"].as_str().unwrap_or("").trim()) != s.secret {
-            return err(StatusCode::UNAUTHORIZED, "LOGIN_FAILED");
+        let token = session_id(&h);
+        let Some((actor, role)) = security::identity(&s, &token) else {
+            return err(StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED");
+        };
+        let op = p["op"].as_str().unwrap_or("");
+        if op == "logout" {
+            s.sessions.remove(&token);
+            security::audit(&s.security, &actor, "logout", "ok");
+            return Json(json!({})).into_response();
         }
-        let session = random(32);
-        s.sessions.insert(hash(&session), t + 8 * 3600);
-        return Json(json!({"session":session})).into_response();
-    }
-    let token = session_id(&h);
-    if !s.sessions.contains_key(&token) {
-        return err(StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED");
-    }
-    if p["op"] == "logout" {
-        s.sessions.remove(&token);
-        return Json(json!({})).into_response();
-    }
-    serve(admin::run(&s, &p))
+        if s.maintenance {
+            return err(StatusCode::SERVICE_UNAVAILABLE, "MAINTENANCE");
+        }
+        let read = matches!(op, "list" | "devices" | "device" | "licenses");
+        if !read && role != "admin" {
+            security::audit(&s.security, &actor, "permission", "denied");
+            return err(StatusCode::FORBIDDEN, "FORBIDDEN");
+        }
+        if read {
+            let dir = s.dir.clone();
+            drop(s);
+            let mut result = admin::read(&dir, &p);
+            if op == "list" {
+                if let Ok(v) = &mut result {
+                    v["username"] = json!(actor);
+                    v["role"] = json!(role);
+                    v["version"] = json!(VERSION);
+                }
+            }
+            return serve(result);
+        }
+        let result = admin::run(&s, &p);
+        let action = match op {
+            "create" | "edit" | "generate" | "disable" | "enable" | "note" | "extend"
+            | "replace" | "unbind" => op,
+            _ => "unknown",
+        };
+        security::audit(
+            &s.security,
+            &actor,
+            action,
+            if result.is_ok() { "ok" } else { "failed" },
+        );
+        drop(s);
+        serve(result)
+    })
+    .await
+    .unwrap_or_else(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "SERVER_ERROR"))
 }
 async fn verify_api(
     State(s): State<Shared>,
@@ -153,11 +194,18 @@ async fn verify_api(
     Path(app): Path<String>,
     Json(p): Json<Value>,
 ) -> Response {
-    let mut s = s.lock().unwrap();
-    if !s.allowed(format!("verify{}", addr.ip()), 600) {
-        return err(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMIT");
-    }
-    serve(verify::run(&s, &app, &p))
+    tokio::task::spawn_blocking(move || {
+        let mut s = s.lock().unwrap();
+        if s.maintenance {
+            return err(StatusCode::SERVICE_UNAVAILABLE, "MAINTENANCE");
+        }
+        if !s.allowed(format!("verify{}", addr.ip()), 600) {
+            return err(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMIT");
+        }
+        serve(verify::run(&s, &app, &p))
+    })
+    .await
+    .unwrap_or_else(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "SERVER_ERROR"))
 }
 async fn headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
     let mut r = next.run(req).await;
@@ -184,6 +232,13 @@ async fn main() -> Result<()> {
         fs::metadata(&dir)?.permissions().mode() & 0o077 == 0,
         "Data directory permissions must be 0700 / 授权数据目录权限应为 0700"
     );
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("account") => return security::command(&dir, &args[1..]),
+        Some("backup" | "drill" | "prune") => return backup::command(&dir, &args),
+        Some(_) => return Err(anyhow!("unknown command")),
+        None => {}
+    }
     let secret = fs::read_to_string(file)?;
     ensure!(secret.trim().len() >= 40, "invalid admin.key");
     let root = dir;
@@ -192,9 +247,10 @@ async fn main() -> Result<()> {
     db.execute_batch(include_str!("schema.sql"))?;
     let state = Arc::new(Mutex::new(Service {
         db,
+        security: security::open(&root)?,
         root,
         dir,
-        secret: hash(secret.trim()),
+        maintenance: false,
         sessions: HashMap::new(),
         limits: HashMap::new(),
     }));
@@ -230,6 +286,11 @@ async fn main() -> Result<()> {
                 )
             }),
         )
+        .route("/healthz", get(|State(s):State<Shared>|async move {
+            let Ok(s)=s.try_lock() else {return err(StatusCode::SERVICE_UNAVAILABLE,"BUSY")};
+            if s.maintenance || s.db.query_row("SELECT 1 FROM apps LIMIT 1",[],|_|Ok(())).optional().is_err(){return err(StatusCode::SERVICE_UNAVAILABLE,"NOT_READY");}
+            Json(json!({"status":"ok","version":VERSION,"build":option_env!("BUILD_REVISION").unwrap_or("local")})).into_response()
+        }))
         .route("/admin", post(manage))
         .route("/admin/backup", post(backup::handle))
         .with_state(state.clone());

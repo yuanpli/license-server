@@ -17,13 +17,36 @@ fn code() -> String {
         .collect::<Vec<_>>()
         .join("-")
 }
-pub fn run(s: &Service, p: &Value) -> Result<Value> {
+pub fn read(dir: &std::path::Path, p: &Value) -> Result<Value> {
+    // A read transaction pins one WAL snapshot without taking the writer lock.
+    let db = Connection::open_with_flags(
+        dir.join("license.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?;
+    let tx = db.unchecked_transaction()?;
+    let db = &*tx;
     let t = now();
-    let db = &s.db;
     let op = p["op"].as_str().unwrap_or("");
     let app = p["app"].as_str().unwrap_or("");
     if matches!(op, "devices" | "device") {
         return devices::query(db, p);
+    }
+    if op == "licenses" {
+        let id = p["id"].as_i64().unwrap_or(0);
+        let cursor = if id > 0 {
+            id.saturating_add(1)
+        } else {
+            p["cursor"].as_i64().filter(|n| *n > 0).unwrap_or(i64::MAX)
+        };
+        let mut q=db.prepare("SELECT id,app,kind,suffix,days,note,created,bound,expires,substr(device,-8),disabled,converted,rev,(SELECT id FROM devices d WHERE d.app=licenses.app AND d.device=licenses.device) FROM licenses
+ WHERE (?1='' OR app=?1) AND id < ?2 AND id >= ?3
+ AND (?4='' OR instr(lower('#'||id||' '||app||' '||coalesce(suffix,'')||' '||coalesce(substr(device,-8),'')||' '||note),lower(?4))>0)
+ AND (?5='' OR ?5=CASE WHEN converted THEN '已转换' WHEN disabled THEN '已停用' WHEN expires<=?6 THEN '已到期' WHEN device IS NULL THEN '未绑定' WHEN kind='trial' THEN '试用中' ELSE '已激活' END)
+ ORDER BY id DESC LIMIT 13")?;
+        let mut items=q.query_map(params![app,cursor,id,p["query"].as_str().unwrap_or("").trim(),p["status"].as_str().unwrap_or(""),t],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"app":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"suffix":r.get::<_,Option<String>>(3)?,"days":r.get::<_,i64>(4)?,"note":r.get::<_,String>(5)?,"created":r.get::<_,i64>(6)?,"bound":r.get::<_,Option<i64>>(7)?,"expires":r.get::<_,Option<i64>>(8)?,"device":r.get::<_,Option<String>>(9)?,"disabled":r.get::<_,bool>(10)?,"converted":r.get::<_,bool>(11)?,"rev":r.get::<_,i64>(12)?,"deviceId":r.get::<_,Option<i64>>(13)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let more = items.len() > 12;
+        items.truncate(12);
+        return Ok(json!({"items":items,"more":more,"now":t}));
     }
     if op == "list" {
         let mut q = db.prepare(
@@ -31,15 +54,25 @@ pub fn run(s: &Service, p: &Value) -> Result<Value> {
         )?;
         let mut apps = vec![];
         for row in q.query_map([],|r|Ok(json!({"app":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"days":r.get::<_,i64>(2)?,"offline":r.get::<_,i64>(3)?,"refresh":r.get::<_,i64>(4)?,"issue":r.get::<_,bool>(5)?,"trial":r.get::<_,bool>(6)?})))?{
- let mut v=row?;v["policy"]=json!(devices::policy(db,v["app"].as_str().unwrap())?);v["publicKey"]=json!(B64.encode(s.key(v["app"].as_str().unwrap())?.public_key().as_ref()));apps.push(v);
+ let mut v=row?;v["policy"]=json!(devices::policy(db,v["app"].as_str().unwrap())?);v["publicKey"]=json!(B64.encode(load_key(dir,v["app"].as_str().unwrap())?.public_key().as_ref()));apps.push(v);
  }
-        let mut q=db.prepare("SELECT id,app,kind,suffix,days,note,created,bound,expires,substr(device,-8),disabled,converted,rev,(SELECT id FROM devices d WHERE d.app=licenses.app AND d.device=licenses.device) FROM licenses ORDER BY id DESC")?;
-        let items=q.query_map([],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"app":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"suffix":r.get::<_,Option<String>>(3)?,"days":r.get::<_,i64>(4)?,"note":r.get::<_,String>(5)?,"created":r.get::<_,i64>(6)?,"bound":r.get::<_,Option<i64>>(7)?,"expires":r.get::<_,Option<i64>>(8)?,"device":r.get::<_,Option<String>>(9)?,"disabled":r.get::<_,bool>(10)?,"converted":r.get::<_,bool>(11)?,"rev":r.get::<_,i64>(12)?,"deviceId":r.get::<_,Option<i64>>(13)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let (active,trials,soon):(i64,i64,i64)=db.query_row(
+        "SELECT count(*) FILTER(WHERE kind='code'),count(*) FILTER(WHERE kind='trial'),count(*) FILTER(WHERE expires<=?2)
+         FROM licenses WHERE device IS NOT NULL AND NOT disabled AND NOT converted AND (expires IS NULL OR expires>?1)",params![t,t+7*DAY],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         let mut q = db
             .prepare("SELECT app,license,action,at,detail FROM audit ORDER BY id DESC LIMIT 500")?;
         let events=q.query_map([],|r|Ok(json!({"app":r.get::<_,String>(0)?,"id":r.get::<_,Option<i64>>(1)?,"action":r.get::<_,String>(2)?,"at":r.get::<_,i64>(3)?,"detail":r.get::<_,String>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        return Ok(json!({"apps":apps,"items":items,"events":events,"now":t}));
+        return Ok(
+            json!({"apps":apps,"metrics":{"active":active,"trials":trials,"soon":soon},"events":events,"now":t}),
+        );
     }
+    Err(anyhow!("client:INVALID_OPERATION"))
+}
+pub fn run(s: &Service, p: &Value) -> Result<Value> {
+    let t = now();
+    let db = &s.db;
+    let op = p["op"].as_str().unwrap_or("");
+    let app = p["app"].as_str().unwrap_or("");
     check(valid_id(app), "应用 ID 需为 2–48 位小写字母、数字或短横线")?;
     let tx = db.unchecked_transaction()?;
     let exists: bool = tx.query_row(
@@ -49,6 +82,7 @@ pub fn run(s: &Service, p: &Value) -> Result<Value> {
     )?;
     check(exists != (op == "create"), "应用不存在或 ID 已被占用")?;
     let mut codes = vec![];
+    let mut ids = vec![];
     let mut target = None;
     let mut detail = String::new();
     let note = p["note"].as_str().unwrap_or("").trim();
@@ -74,6 +108,27 @@ pub fn run(s: &Service, p: &Value) -> Result<Value> {
         "generate" => {
             let n = number(p, "count", 1, 100)?;
             let days = number(p, "days", 0, 36500)?;
+            let order = p["order_id"].as_str().unwrap_or("").trim();
+            let key = p["idempotency_key"].as_str().unwrap_or("").trim();
+            let order = if order.is_empty() { key } else { order };
+            let key = if key.is_empty() { order } else { key };
+            check(
+                !key.is_empty() && order.len() <= 128 && key.len() <= 128,
+                "ORDER_REQUIRED",
+            )?;
+            let fingerprint = hash(&json!([app, n, days, note]).to_string());
+            let previous=tx.query_row(
+                "SELECT order_line,request_key,fingerprint,license_ids FROM issuance WHERE order_line=? OR request_key=?",
+                params![order,key],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))
+            ).optional()?;
+            if let Some((line, request, fp, stored)) = previous {
+                check(
+                    line == order && request == key && fp == fingerprint,
+                    "ORDER_CONFLICT",
+                )?;
+                let ids: Vec<i64> = serde_json::from_str(&stored)?;
+                return Ok(json!({"codes":[],"ids":ids,"replayed":true,"order_id":order}));
+            }
             check(
                 tx.query_row("SELECT issue FROM apps WHERE app=?", [app], |r| r.get(0))?,
                 "该应用已关闭发码",
@@ -81,8 +136,13 @@ pub fn run(s: &Service, p: &Value) -> Result<Value> {
             for _ in 0..n {
                 let c = code();
                 tx.execute("INSERT INTO licenses(app,kind,digest,suffix,days,note,created) VALUES(?,'code',?,?,?,?,?)",params![app,hash(&c),&c[24..],days,note,t])?;
+                ids.push(tx.last_insert_rowid());
                 codes.push(c);
             }
+            tx.execute(
+                "INSERT INTO issuance VALUES(?,?,?,?,?, 'issued')",
+                params![order, key, fingerprint, serde_json::to_string(&ids)?, t],
+            )?;
             detail = format!(
                 "共 {n} 个 · {}",
                 if days == 0 {
@@ -145,5 +205,5 @@ pub fn run(s: &Service, p: &Value) -> Result<Value> {
         params![app, target, op, t, detail],
     )?;
     tx.commit()?;
-    Ok(json!({"codes":codes}))
+    Ok(json!({"codes":codes,"ids":ids}))
 }

@@ -132,10 +132,56 @@ function signOut() {
   sessionStorage.removeItem("session");
   session = null;
   data = null;
+  page = index = 0;
+  app = status = query = platform = "";
+  cursors = [0];
+  licenseTicket++;
+  serial++;
   view.replaceChildren();
   dialog.close();
   $("shell").hidden = true;
   $("login").hidden = false;
+}
+function httpError(r) {
+  const message = {
+    403: "没有操作权限",
+    404: "未找到接口，请检查代理路由",
+    413: "请求体过大，请检查文件及代理限制",
+    429: "操作过于频繁，请稍后重试",
+    502: "网关异常，请检查服务状态",
+    503: "网关异常，请检查服务状态",
+    504: "网关异常，请检查服务状态",
+  };
+  return Error(
+    t(message[r.status] || "服务响应异常，请检查反向代理") +
+      " (HTTP " +
+      r.status +
+      ")",
+  );
+}
+async function responseJSON(r) {
+  if (!r.headers.get("content-type")?.includes("application/json"))
+    throw httpError(r);
+  const v = await r.json().catch(() => null);
+  if (!v || typeof v !== "object") throw httpError(r);
+  if (!r.ok) {
+    const messages = {
+      ORDER_REQUIRED: "请填写订单行编号",
+      ORDER_CONFLICT: "订单编号或请求标识已用于其他参数",
+      FORBIDDEN: "没有操作权限",
+      MAINTENANCE: "正在恢复备份，请稍后再试",
+      STALE_PREVIEW: "数据已变化，请重新预览",
+      LOGIN_FAILED: "管理员密钥不正确",
+      INVALID_BACKUP: "导入失败，请检查备份文件、密码和磁盘空间。",
+      BACKUP_TOO_LARGE: "备份超过 64 MiB 上限",
+      BACKUP_BUSY: "其他备份操作正在进行",
+      RATE_LIMIT: "操作过于频繁，请稍后重试",
+      SERVER_ERROR: "操作失败",
+    };
+    if (!messages[v.error] && !/[一-龥]/.test(v.error)) throw httpError(r);
+    throw Error(t(messages[v.error] || v.error));
+  }
+  return v;
 }
 async function api(op, p = {}) {
   const r = await fetch("/admin", {
@@ -149,16 +195,16 @@ async function api(op, p = {}) {
   if (r.status === 401) {
     signOut();
     throw Error(
-      op === "login" ? t("管理员密钥不正确") : t("登录已失效，请重新登录"),
+      op === "login"
+        ? t("账号、密钥或验证码不正确")
+        : t("登录已失效，请重新登录"),
     );
   }
   if (r.status === 429) throw Error(t("操作过于频繁，请稍后重试"));
-  const v = await r.json();
-  if (!r.ok) throw Error(t(v.error) || t("操作失败"));
-  return v;
+  return responseJSON(r);
 }
 async function load() {
-  data = await api("list");
+  data = { ...(await api("list")), items: [] };
   $("login").hidden = true;
   $("shell").hidden = false;
   render();
@@ -167,7 +213,8 @@ $("login").onsubmit = async (e) => {
   e.preventDefault();
   $("error").textContent = "";
   try {
-    session = (await api("login", { token: e.target.token.value })).session;
+    session = (await api("login", Object.fromEntries(new FormData(e.target))))
+      .session;
     sessionStorage.setItem("session", session);
     e.target.reset();
     await load();
@@ -189,6 +236,8 @@ $("reload").onclick = () =>
     .catch((e) => notify(e.message));
 function switchPage(p, id = "") {
   page = p;
+  licenseTicket++;
+  cursors = [0];
   platform = "";
   app = id;
   query = status = "";
@@ -196,7 +245,12 @@ function switchPage(p, id = "") {
   render();
 }
 function render({ languageOnly = false } = {}) {
+  const viewer = data.role === "viewer";
+  $("account").textContent =
+    data.username + " · " + data.version + (viewer ? " · " + t("只读") : "");
+  if (viewer && page === 5) page = 0;
   document.querySelector("nav").innerHTML = [0, 1, 2, 4, 3, 5]
+    .filter((i) => !viewer || i !== 5)
     .map((i) =>
       button(
         "page",
@@ -209,26 +263,16 @@ function render({ languageOnly = false } = {}) {
   $("crumb").textContent = document.querySelector("main h1").textContent = t(
     names[page],
   );
-  $("create").hidden = page === 5;
+  $("create").hidden = viewer || page === 5;
   if (page === 5) return backupPage();
   const create = page === 1 || !data.apps.length;
   $("create").innerHTML = icon(4) + (create ? t("创建应用") : t("生成授权码"));
   $("create").onclick = () => (create ? edit() : generate());
-  const rows = data.items;
   const metrics = [
     [t("接入应用"), data.apps.length, 1],
-    [t("已激活"), rows.filter((i) => state(i) === "已激活").length, 6],
-    [t("试用中"), rows.filter((i) => state(i) === "试用中").length, 3],
-    [
-      t("7 天内到期"),
-      rows.filter(
-        (i) =>
-          ["已激活", "试用中"].includes(state(i)) &&
-          i.expires &&
-          i.expires <= data.now + 604800,
-      ).length,
-      7,
-    ],
+    [t("已激活"), data.metrics.active, 6],
+    [t("试用中"), data.metrics.trials, 3],
+    [t("7 天内到期"), data.metrics.soon, 7],
   ];
   if (!data.apps.length) {
     view.innerHTML =
@@ -239,7 +283,7 @@ function render({ languageOnly = false } = {}) {
       "</h2>" +
       t("配置试用与离线策略后，即可生成授权码。") +
       "<br>" +
-      button("new", t("创建应用"), "", "primary") +
+      (viewer ? "" : button("new", t("创建应用"), "", "primary")) +
       "</div>";
     return;
   }
@@ -326,11 +370,44 @@ function render({ languageOnly = false } = {}) {
         app = $("filter")?.value || "";
         status = $("status")?.value || "";
         index = 0;
+        cursors = [0];
         results();
       };
-  results();
+  if (page === 2 && languageOnly) renderLicenses();
+  else results();
+}
+let cursors = [0],
+  licenseTicket = 0;
+async function licenseResults() {
+  const ticket = ++licenseTicket;
+  try {
+    const result = await api("licenses", {
+      app,
+      query,
+      status,
+      cursor: cursors[index],
+    });
+    if (ticket !== licenseTicket || !session || page !== 2) return;
+    data.items = result.items;
+    data.now = result.now;
+    data.more = result.more;
+    renderLicenses();
+  } catch (e) {
+    if (ticket === licenseTicket && $("results"))
+      $("results").textContent = e.message;
+  }
+}
+function renderLicenses() {
+  $("results").innerHTML =
+    licenses(data.items) +
+    '<div class="pager">' +
+    (index ? button("prev", t("上一页")) : "") +
+    t("第 {n} 页").replace("{n}", index + 1) +
+    (data.more ? button("next", t("下一页")) : "") +
+    "</div>";
 }
 function results() {
+  if (page === 2) return licenseResults();
   const items = [null, data.apps, data.items, data.events][page].filter(
     (a) =>
       (!app || a.app === app) &&
@@ -417,7 +494,8 @@ function apps(rows) {
       a.offline + t(" 天"),
       a.refresh + t(" 小时"),
       a.issue ? badge(t("允许"), "ok") : badge(t("关闭"), "muted"),
-      button("codes", t("授权码"), a.app) + button("edit", t("配置"), a.app),
+      button("codes", t("授权码"), a.app) +
+        (data.role === "viewer" ? "" : button("edit", t("配置"), a.app)),
     ]),
   );
 }
@@ -506,7 +584,8 @@ function backupPage() {
 }
 function backupDialog(op) {
   const importing = op === "import";
-  const action = importing ? t("确认替换") : t("下载备份");
+  let preview = null;
+  let action = importing ? t("预览恢复") : t("下载备份");
   modal(
     importing ? t("导入备份") : t("导出备份"),
     (importing
@@ -533,9 +612,9 @@ function backupDialog(op) {
         'required minlength="12" maxlength="256" autocomplete="new-password"',
       ) +
       (importing
-        ? '<label><input type="checkbox" name="replace" required>' +
+        ? '<div id="preview" hidden><p></p><label><input type="checkbox" name="replace" disabled required>' +
           t("我确认替换当前全部数据") +
-          "</label>"
+          "</label></div>"
         : field(
             t("再次输入备份密码"),
             "repeat",
@@ -543,7 +622,8 @@ function backupDialog(op) {
             "password",
             'required autocomplete="new-password"',
           )),
-    async ({ file, token, password, repeat, replace }) => {
+    async ({ token, password, repeat, replace }) => {
+      const file = $("editor").elements.file?.files[0];
       if (Array.from(password).length < 12)
         throw Error(t("备份密码（至少 12 个字符）"));
       if (!importing && password !== repeat)
@@ -552,7 +632,13 @@ function backupDialog(op) {
       $("save").textContent = t("处理中…");
       try {
         const header =
-          JSON.stringify({ op, token, password, replace: !!replace }) + "\n";
+          JSON.stringify({
+            op: importing && !preview ? "preview" : op,
+            token,
+            password,
+            preview,
+            replace: !!replace,
+          }) + "\n";
         const r = await fetch("/admin/backup", {
           method: "POST",
           headers: { Authorization: "Bearer " + session },
@@ -565,19 +651,50 @@ function backupDialog(op) {
           throw Error(t("登录已失效，请重新登录"));
         }
         if (!r.ok) {
-          const errors = {
-            LOGIN_FAILED: t("管理员密钥不正确"),
-            INVALID_BACKUP: t("导入失败，请检查备份文件、密码和磁盘空间。"),
-            BACKUP_TOO_LARGE: t("备份超过 64 MiB 上限"),
-            BACKUP_BUSY: t("其他备份操作正在进行"),
-            RATE_LIMIT: t("操作过于频繁，请稍后重试"),
-          };
-          throw Error(errors[(await r.json()).error] || t("操作失败"));
+          if (r.status === 409 && preview) {
+            preview = null;
+            action = t("预览恢复");
+            $("preview").hidden = true;
+            $("editor").elements.replace.disabled = true;
+            $("editor").elements.replace.checked = false;
+            $("editor").elements.file.disabled = false;
+          }
+          await responseJSON(r);
+        }
+        if (importing && !preview) {
+          const v = await responseJSON(r);
+          if (!v.preview) throw httpError(r);
+          preview = v.preview;
+          const summary = (c) => [c.apps, c.licenses, c.devices].join(" / ");
+          $("preview").querySelector("p").textContent =
+            v.version +
+            " · " +
+            date(v.created) +
+            " · " +
+            t("应用 / 授权 / 设备") +
+            " · " +
+            t("当前 → 恢复后") +
+            " " +
+            summary(v.current) +
+            " → " +
+            summary(v.incoming) +
+            ". " +
+            t("替换前会自动创建加密快照。");
+          $("preview").hidden = false;
+          $("editor").elements.replace.disabled = false;
+          $("editor").elements.file.disabled = true;
+          action = t("确认替换");
+          return { backup: true };
         }
         if (importing) {
+          if (!(await responseJSON(r)).restored) throw httpError(r);
           signOut();
           notify(t("已恢复备份，请重新登录"));
         } else {
+          if (
+            !r.headers.get("content-type")?.includes("application/octet-stream")
+          )
+            throw httpError(r);
           download(await r.blob(), "licenses-" + Date.now() + ".lsbak");
           dialog.close();
         }
@@ -685,6 +802,13 @@ function generate() {
         )
         .join("") +
       "</select></label>" +
+      field(
+        t("订单行编号"),
+        "order_id",
+        crypto.randomUUID(),
+        "text",
+        'required maxlength="128"',
+      ) +
       num(t("生成数量"), "count", 1, 1, 100) +
       num(t("有效天数 · 0 表示长期"), "days", 30, 0, 36500) +
       field(t("备注（可选）"), "note", "", "text", 'maxlength="80"') +
@@ -736,7 +860,7 @@ function details(i) {
             i.app + ":" + i.deviceId,
           )
         : "") +
-      (i.converted
+      (i.converted || data.role === "viewer"
         ? ""
         : '<div class="actions">' +
           ops
@@ -781,7 +905,13 @@ $("editor").onsubmit = async (e) => {
   try {
     const r = await submit(p);
     if (r.backup) return;
-    if (r.codes?.length) {
+    if (r.replayed) {
+      modal(
+        t("已发码，请按编号查看或重发"),
+        "<p>" + esc(r.ids.map((id) => "#" + id).join(", ")) + "</p>",
+        null,
+      );
+    } else if (r.codes?.length) {
       modal(
         t("授权码已生成"),
         "<p>" +
@@ -851,6 +981,7 @@ document.addEventListener("click", async (e) => {
       index--;
       return results();
     case "next":
+      if (page === 2) cursors[index + 1] = data.items.at(-1).id;
       index++;
       return results();
     case "detail":
@@ -1076,7 +1207,11 @@ async function deviceDetails(key) {
   const [app, id] = key.split(":");
   const d = await api("device", { app, id: Number(id) });
   if (!session) return;
-  const link = data.items.find((i) => i.id === d.license && i.app === app);
+  const link = d.license
+    ? (await api("licenses", { app, id: d.license })).items[0]
+    : null;
+  if (!session) return;
+  if (link) data.items = [link];
   const info = Object.entries({
     basic: t("运行环境"),
     version: t("应用信息"),

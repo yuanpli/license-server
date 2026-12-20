@@ -1,0 +1,40 @@
+# Include inside http {}. Replace admin.example.com throughout.
+# Restrict this host to your management network or VPN.
+limit_req_zone $binary_remote_addr zone=license_console:10m rate=10r/s;
+server {
+    listen 443 ssl;
+    server_name admin.example.com;
+    ssl_certificate /etc/letsencrypt/live/admin.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/admin.example.com/privkey.pem;
+    server_tokens off;
+    access_log off;
+    add_header Referrer-Policy no-referrer always;
+    client_max_body_size 16k;
+    client_body_timeout 15s;
+    limit_req_status 429;
+    limit_req zone=license_console burst=30 nodelay;
+    proxy_connect_timeout 3s;
+    proxy_read_timeout 15s;
+    proxy_set_header Host $host;
+    proxy_set_header Cookie "";
+    location ~ ^/(app\.css|app\.js|i18n\.js|healthz)?$ {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:9081;
+    }
+    location = /admin {
+        if ($request_method != POST) { return 405; }
+        if ($http_origin != "https://admin.example.com") { return 403; }
+        proxy_pass http://127.0.0.1:9081;
+    }
+    location = /admin/backup {
+        if ($request_method != POST) { return 405; }
+        if ($http_origin != "https://admin.example.com") { return 403; }
+        client_max_body_size 67112960;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 120s;
+        proxy_pass http://127.0.0.1:9081;
+    }
+    location / { return 404; }
+}

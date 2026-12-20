@@ -13,7 +13,11 @@
       <div class="brand"><i></i>License Server</div>
       <button type="button" class="language">English</button>
       <h1><span data-i18n>登录授权控制台</span></h1>
-      <p><span data-i18n>使用服务器初始化时生成的管理员密钥。</span></p>
+      <p><span data-i18n>使用账号和管理员密钥登录。</span></p>
+      <label
+        ><span data-i18n>账号</span
+        ><input name="username" value="admin" autocomplete="username" required
+      /></label>
       <label
         ><span data-i18n>管理员密钥</span
         ><input
@@ -22,6 +26,14 @@
           required
           autocomplete="current-password"
           placeholder="输入管理员密钥"
+      /></label>
+      <label
+        ><span data-i18n>动态验证码（如已启用）</span
+        ><input
+          name="otp"
+          autocomplete="one-time-code"
+          inputmode="numeric"
+          pattern="[0-9]{6}"
       /></label>
       <button class="primary"><span data-i18n>登录控制台</span></button>
       <p id="error" role="alert"></p>
@@ -33,7 +45,7 @@
         <nav></nav>
         <footer>
           <button class="language">English</button>
-          <span id="account"><span data-i18n>管理员</span> · 0.1.1</span
+          <span id="account">admin · 0.2.0</span
           ><button id="logout"><span data-i18n>退出</span></button>
         </footer>
       </aside>

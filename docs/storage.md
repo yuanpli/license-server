@@ -4,7 +4,11 @@ English · [简体中文](storage.zh-CN.md) · [Roadmap](../ROADMAP.md)
 
 **Decision** — Keep SQLite WAL and `rusqlite` for Community through v0.2–v0.4. Maintain one production driver. If Cloud passes validation, benchmark one Turso Cloud database per developer organization against shared PostgreSQL. Neither candidate has been tested under equivalent workloads yet.
 
-## Current constraints
+## v0.2.0 measurements
+
+Admin reads use independent WAL read transactions, cursor pagination and separate aggregates. Build release and run `python3 tests/baseline.py`. Local loopback HTTP medians over 15 requests after one warm-up, one app with unbound licenses, were 0.667 / 0.448 / 0.413 ms for overview / first / middle page at 10k rows and 2.559 / 0.459 / 0.446 ms at 100k. These timings include HTTP and are not directly comparable with the older SQL measurements below.
+
+## Constraints at baseline 0111886
 
 - [Request handlers](../src/main.rs) hold the same mutex during admin and verification operations. A concurrent writer engine alone cannot parallelize these transactions. [SQLite WAL](https://sqlite.org/wal.html) allows concurrent readers and a writer, with only one writer at a time. Separate read paths and narrow lock scope first.
 - [The license list](../src/admin.rs) fetches all licenses before the [console](../web/app.js) paginates in groups of 12. Add server-side cursors, detail lookups and separate aggregates. Fetch a device’s linked license by ID so links continue to work across pages.

@@ -1,0 +1,21 @@
+[Unit]
+Description=Encrypted License Server backup and isolated recovery drill
+After=network-online.target license-server.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=license-server
+Group=license-server
+UMask=0077
+StateDirectory=license-backups
+StateDirectoryMode=0700
+Environment=LICENSE_DATA=/var/lib/license-server
+Environment=LICENSE_BACKUP_PASSWORD_FILE=/etc/license-server/backup.key
+EnvironmentFile=-/etc/license-server/backup.env
+ExecStart=/opt/license-server/backup.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/license-server

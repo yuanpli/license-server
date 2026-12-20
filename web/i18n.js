@@ -3,6 +3,32 @@ let locale =
   localStorage.getItem("language") ||
   (/^zh/i.test(navigator.language) ? "zh-CN" : "en");
 const english = {
+  "使用账号和管理员密钥登录。": "Sign in with your account and admin key.",
+  账号: "Account",
+  "动态验证码（如已启用）": "Authenticator code (if enabled)",
+  "账号、密钥或验证码不正确": "Incorrect account, key or verification code",
+  订单行编号: "Order line ID",
+  "已发码，请按编号查看或重发":
+    "Already issued. Look up these IDs to view or reissue",
+  订单编号或请求标识已用于其他参数:
+    "Order or request ID conflicts with a previous request",
+  请填写订单行编号: "Enter an order line ID",
+  没有操作权限: "Permission denied",
+  "正在恢复备份，请稍后再试": "Restoring a backup. Try again shortly.",
+  "未找到接口，请检查代理路由": "Endpoint missing. Check the proxy routes.",
+  "请求体过大，请检查文件及代理限制":
+    "Payload too large. Check the file and proxy limits.",
+  "网关异常，请检查服务状态": "Gateway error. Check the service.",
+  "服务响应异常，请检查反向代理":
+    "Unexpected response. Check the reverse proxy.",
+  预览恢复: "Preview restore",
+  "当前 → 恢复后": "Current → After restore",
+  "应用 / 授权 / 设备": "Apps / Licenses / Devices",
+  "数据已变化，请重新预览": "Data changed. Preview again.",
+  "替换前会自动创建加密快照。":
+    "An encrypted snapshot will be created before replacement.",
+  只读: "Read only",
+
   备份迁移: "Backups",
   备份与迁移: "Backup and migration",
   "备份包含全部应用、授权、设备、操作记录和应用签名私钥，不包含管理员密钥和登录会话。":

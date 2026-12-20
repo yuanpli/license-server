@@ -10,10 +10,12 @@ Review baseline `0111886` supports multiple apps, single-device licenses, offlin
 
 Start with issuance, restore safety and deployment checks. Split identity and disaster recovery into follow-up releases if needed, keeping the same acceptance criteria.
 
-- [ ] **Retry-safe issuance.** Enforce a unique order line per operator. Record the idempotency key, request fingerprint, license references and delivery state. Return the same business outcome on retries and reject conflicting input. Use controlled reissue if a one-time code is lost. Avoid long-term plaintext storage.
-- [ ] **Reversible restores.** Preview snapshot time, version and changes to app and license counts. Block new writes, drain pending requests and snapshot current data before switching. Audit results, support rollback and retire stale copies. Schedule encrypted off-site backups and rehearse recovery including signing keys.
-- [ ] **Accountability.** Support credential rotation, session revocation and audit logs for sensitive actions. Phase in individual admin accounts and MFA. Exclude secrets, full codes, backup bodies and session tokens from logs.
-- [ ] **Bounded queries.** Filter and paginate licenses on the server using cursors. Aggregate dashboard counts separately. Measure verification latency, lock waits and database time before separating blocking operations and shared locks. Keep SQLite per the [storage decision](docs/storage.md).
+See the [v0.2.0 operations guide](docs/operations.md). Checked items indicate implemented functionality. Verify deployment and configure remote storage separately in each target environment.
+
+- [x] **Retry-safe issuance.** Enforce a unique order line per operator. Record the idempotency key, request fingerprint, license references and delivery state. Return the same business outcome on retries and reject conflicting input. Use controlled reissue if a one-time code is lost. Avoid long-term plaintext storage.
+- [x] **Reversible restores.** Preview snapshot time, version and changes to app and license counts. Block new writes, drain pending requests and snapshot current data before switching. Audit results, support rollback and retire stale copies. Schedule encrypted off-site backups and rehearse recovery including signing keys.
+- [x] **Accountability.** Support credential rotation, session revocation and audit logs for sensitive actions. Phase in individual admin accounts and MFA. Exclude secrets, full codes, backup bodies and session tokens from logs.
+- [x] **Bounded queries.** Filter and paginate licenses on the server using cursors. Aggregate dashboard counts separately. Measure verification latency, lock waits and database time before separating blocking operations and shared locks. Keep SQLite per the [storage decision](docs/storage.md).
 - [ ] **Verifiable releases.** Add an admin proxy template, useful handling of non-JSON errors, health checks, build identifiers and CI. Publish multi-architecture Linux builds. Test sign-in, assets, verification and backup routes through a real proxy.
 
 **Acceptance** — Concurrent retries create one entitlement. Restores lose no acknowledged writes made during the operation. Existing clients refresh after isolated recovery and rollback works. Proxy errors 404, 413 and 502 produce actionable feedback. Record baselines at 10,000 and 100,000 licenses.

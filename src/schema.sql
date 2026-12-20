@@ -40,3 +40,13 @@ INSERT OR IGNORE INTO devices(app,device,first_seen)
  SELECT app,device,min(CASE WHEN kind='trial' THEN created ELSE bound END)
  FROM licenses WHERE device IS NOT NULL GROUP BY app,device;
 COMMIT;
+
+CREATE TABLE IF NOT EXISTS issuance(
+ order_line TEXT PRIMARY KEY NOT NULL,
+ request_key TEXT NOT NULL UNIQUE,
+ fingerprint TEXT NOT NULL,
+ license_ids TEXT NOT NULL,
+ created INTEGER NOT NULL,
+ delivery TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS licenses_app_id ON licenses(app,id);

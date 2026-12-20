@@ -1,0 +1,58 @@
+name: License Server
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 7f4b42912655b87c27223941cbb5ea500350339d
+          path: target/legacy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - run: cargo build --manifest-path target/legacy/Cargo.toml --locked --release
+      - run: OLD_BIN=target/legacy/target/release/license-server BIN=target/release/license-server python3 tests/upgrade.py
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: UI=1 BIN=target/release/license-server node tests/smoke.cjs
+      - run: sudo apt-get update && sudo apt-get install -y nginx rclone
+      - run: BIN=target/release/license-server python3 tests/operations.py
+      - run: sudo env BIN="$PWD/target/release/license-server" sh tests/proxy.sh
+  package:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker run --rm -e BUILD_REVISION="$GITHUB_SHA" -v "$PWD:/src" -w /src rust:alpine cargo build --locked --release
+      - name: Bundle server, deployment files and documentation
+        run: |
+          name=license-server-linux-${{ matrix.arch }}
+          mkdir "$name"
+          cp -R target/release/license-server deploy docs LICENSE README*.md ROADMAP*.md "$name/"
+          tar czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: license-server-linux-${{ matrix.arch }}
+          path: |
+            *.tar.gz
+            *.sha256

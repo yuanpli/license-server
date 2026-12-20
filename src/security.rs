@@ -7,6 +7,7 @@ pub struct Session {
     pub name: String,
     pub until: i64,
     stamp: String,
+    pending: Option<(Vec<u8>, i64)>,
 }
 pub fn open(root: &Path) -> Result<Connection> {
     let db = Connection::open(root.join("security.db"))?;
@@ -81,12 +82,15 @@ pub fn login(s: &mut Service, p: &Value) -> Response {
     let name = if name.is_empty() { "admin" } else { name };
     let candidate = account(s, name).ok();
     let actor = if candidate.is_some() { name } else { "unknown" };
+    let mut missing = false;
     let ok = candidate.filter(|a| {
         if hash(p["token"].as_str().unwrap_or("").trim()) != a.secret {
             return false;
         }
         if let Some(seed) = &a.otp {
-            let Some(n) = step(seed, p["otp"].as_str().unwrap_or("")) else {
+            let otp = p["otp"].as_str().unwrap_or("").trim();
+            missing = otp.is_empty();
+            let Some(n) = step(seed, otp) else {
                 return false;
             };
             return s
@@ -101,6 +105,10 @@ pub fn login(s: &mut Service, p: &Value) -> Response {
         true
     });
     let Some(a) = ok else {
+        if missing {
+            audit(&s.security, actor, "login", "mfa_required");
+            return err(StatusCode::UNAUTHORIZED, "MFA_REQUIRED");
+        }
         audit(&s.security, actor, "login", "failed");
         return err(StatusCode::UNAUTHORIZED, "LOGIN_FAILED");
     };
@@ -111,10 +119,83 @@ pub fn login(s: &mut Service, p: &Value) -> Response {
             name: name.into(),
             until: now() + 8 * 3600,
             stamp: a.stamp(),
+            pending: None,
         },
     );
     audit(&s.security, name, "login", "ok");
     Json(json!({"session":session,"username":name,"role":a.role})).into_response()
+}
+
+pub fn enabled(s: &Service, name: &str) -> Result<bool> {
+    Ok(s.security.query_row(
+        "SELECT otp IS NOT NULL FROM accounts WHERE name=?",
+        [name],
+        |r| r.get(0),
+    )?)
+}
+
+// The account is always taken from the authenticated session. A pending seed
+// stays in memory and cannot be used for login before the first proof.
+pub fn mfa(s: &mut Service, id: &str, name: &str, op: &str, p: &Value) -> Result<Value> {
+    let a = account(s, name)?;
+    let session = s.sessions.get_mut(id).ok_or(anyhow!("missing session"))?;
+    check(session.stamp == a.stamp(), "LOGIN_REQUIRED")?;
+    let otp = p["otp"].as_str().unwrap_or("").trim();
+    if op != "mfa_confirm" {
+        check(
+            hash(p["token"].as_str().unwrap_or("").trim()) == a.secret,
+            "LOGIN_FAILED",
+        )?;
+    }
+    match op {
+        "mfa_begin" => {
+            check(a.otp.is_none(), "MFA_CHANGED")?;
+            let seed = B64.decode(random(20))?;
+            let secret = BASE32_NOPAD.encode(&seed);
+            let uri = format!("otpauth://totp/License%20Server:{name}?secret={secret}&issuer=License%20Server&algorithm=SHA1&digits=6&period=30");
+            let qr = qrcode::QrCode::new(uri.as_bytes())?;
+            let rows: Vec<String> = qr
+                .to_colors()
+                .chunks(qr.width())
+                .map(|row| {
+                    row.iter()
+                        .map(|c| if *c == qrcode::Color::Dark { '1' } else { '0' })
+                        .collect()
+                })
+                .collect();
+            session.pending = Some((seed, now() + 300));
+            return Ok(json!({"secret":secret,"qr":rows}));
+        }
+        "mfa_confirm" => {
+            let Some((seed, _)) = session
+                .pending
+                .as_ref()
+                .filter(|(_, expiry)| *expiry > now())
+            else {
+                return Err(anyhow!("client:MFA_EXPIRED"));
+            };
+            let n = step(seed, otp).ok_or(anyhow!("client:INVALID_OTP"))?;
+            let epoch = random(24);
+            let changed=s.security.execute("UPDATE accounts SET otp=?,last_step=?,epoch=? WHERE name=? AND epoch=? AND otp IS NULL", params![seed,n,epoch,name,a.epoch])?;
+            check(changed == 1, "MFA_CHANGED")?;
+            session.stamp = Account { epoch, ..a }.stamp();
+        }
+        "mfa_disable" => {
+            let n = a
+                .otp
+                .as_ref()
+                .and_then(|seed| step(seed, otp))
+                .ok_or(anyhow!("client:INVALID_OTP"))?;
+            let epoch = random(24);
+            let changed=s.security.execute("UPDATE accounts SET otp=NULL,last_step=-1,epoch=? WHERE name=? AND epoch=? AND otp IS NOT NULL AND last_step<?", params![epoch,name,a.epoch,n])?;
+            check(changed == 1, "INVALID_OTP")?;
+            session.stamp = Account { epoch, ..a }.stamp();
+        }
+        _ => return Err(anyhow!("client:INVALID_OPERATION")),
+    }
+    session.pending = None;
+    s.sessions.retain(|k, v| k == id || v.name != name);
+    Ok(json!({"mfa":op=="mfa_confirm"}))
 }
 
 // Host-only account administration. The service checks the epoch on every request.

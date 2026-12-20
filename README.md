@@ -1,10 +1,12 @@
-# License Server 0.2.0
+# License Server 0.2.1
 
 English · [简体中文](README.zh-CN.md) · [Roadmap](ROADMAP.md) · [Storage decision](docs/storage.md) · [v0.2 operations](docs/operations.md)
 
 License Server manages licenses for multiple apps on Linux and macOS. A single Rust binary embeds the English and Simplified Chinese web console. SQLite stores licenses and audit records. A single operator can run one instance with multiple admin and viewer accounts and optional two-factor authentication. It does not process payments.
 
 **Upgrade notice** — Client verification stays on v1. Admin integrations need an order ID or idempotency key for generation, the licenses operation for pagination and a preview before import. Read the [upgrade and rollback guide](docs/operations.md) before switching. Scheduled and remote backups are opt-in.
+
+Open Account security after sign-in to manage two-factor authentication. Only enrolled accounts see a code prompt after key verification.
 
 ## Features
 

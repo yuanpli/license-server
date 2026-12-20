@@ -43,6 +43,13 @@ with tempfile.TemporaryDirectory() as temp:
             session = rpc("login", token=key)["session"]
             read = rpc("login", username="observer", token=viewer)["session"]
             assert rpc("list", auth=read)["role"] == "viewer"
+            assert rpc("list", auth=read)["mfa"] is False
+            assert rpc("mfa_begin", 400, read, token="invalid")["error"] == "LOGIN_FAILED"
+            setup = rpc("mfa_begin", auth=read, token=viewer, username="admin")
+            assert setup["qr"] and len(setup["secret"]) == 32
+            assert rpc("mfa_confirm", 400, session, otp="invalid")["error"] == "MFA_EXPIRED"
+            assert rpc("mfa_confirm", 400, read, otp="invalid")["error"] == "INVALID_OTP"
+            assert rpc("list", auth=read)["mfa"] is False
             rpc("generate", 403, read)
             cli("account", "role", "observer", "admin")
             rpc("list", 401, read)
@@ -66,7 +73,7 @@ with tempfile.TemporaryDirectory() as temp:
                 enroll.communicate(otp(tick-1)+"\n", timeout=10)
                 assert enroll.returncode == 0
             creds = dict(username="observer", token=viewer)
-            rpc("login", 401, **creds)
+            assert rpc("login", 401, **creds)["error"] == "MFA_REQUIRED"
             user = rpc("login", otp=otp(tick), **creds)["session"]
             rpc("login", 401, otp=otp(tick), **creds)
             assert rpc("list", auth=user)["role"] == "admin"
@@ -74,7 +81,7 @@ with tempfile.TemporaryDirectory() as temp:
             rpc("list", 401, user)
             log = cli("account", "audit")
             assert all(action in log for action in ("account.role", "login", "account.mfa", "denied"))
-            assert all(value not in log for value in (viewer, key, new, session, user))
+            assert all(value not in log for value in (viewer, key, new, session, user, setup["secret"]))
             print("PASS roles, session revocation, key rotation, MFA, audit")
             (root/"password.key").write_text(secrets.token_urlsafe(32))
             (root/"password.key").chmod(0o600)

@@ -50,6 +50,7 @@ const icon = (i) =>
   '"/></svg>';
 paths.push("M2 4h14v12H2zM9 16v4m-4 0h8M16 9h6v11h-6z");
 paths.push("M12 3v12m-4-4 4 4 4-4M4 14v6h16v-6");
+paths.push("M12 2 3 6v6c0 5 5 8 9 10 4-2 9-5 9-10V6zM8 12l3 3 5-6");
 const names = [
   "概览",
   "应用管理",
@@ -57,6 +58,7 @@ const names = [
   "操作记录",
   "设备管理",
   "备份迁移",
+  "账号安全",
 ];
 const verbs = {
   create: "创建应用",
@@ -166,6 +168,9 @@ async function responseJSON(r) {
   if (!v || typeof v !== "object") throw httpError(r);
   if (!r.ok) {
     const messages = {
+      MFA_CHANGED: "安全设置已变化，请刷新后再试",
+      INVALID_OTP: "验证码无效或已使用，请等待下一组验证码",
+      MFA_EXPIRED: "二维码已过期，请关闭后重新绑定",
       ORDER_REQUIRED: "请填写订单行编号",
       ORDER_CONFLICT: "订单编号或请求标识已用于其他参数",
       FORBIDDEN: "没有操作权限",
@@ -193,12 +198,17 @@ async function api(op, p = {}) {
     body: JSON.stringify({ ...p, op }),
   });
   if (r.status === 401) {
+    if (op === "login") {
+      const result = await r.json().catch(() => null);
+      if (result?.error === "MFA_REQUIRED") return { challenge: true };
+      if (!$("loginOtp").hidden) {
+        showOtp(true);
+        throw Error(t("验证码无效或已使用，请等待下一组验证码"));
+      }
+      throw Error(t("账号或密钥不正确"));
+    }
     signOut();
-    throw Error(
-      op === "login"
-        ? t("账号、密钥或验证码不正确")
-        : t("登录已失效，请重新登录"),
-    );
+    throw Error(t("登录已失效，请重新登录"));
   }
   if (r.status === 429) throw Error(t("操作过于频繁，请稍后重试"));
   return responseJSON(r);
@@ -209,17 +219,44 @@ async function load() {
   $("shell").hidden = false;
   render();
 }
+function showOtp(visible) {
+  const otp = $("login").elements.otp;
+  $("loginOtp").hidden = otp.disabled = !visible;
+  otp.required = visible;
+  otp.value = "";
+  if (visible) otp.focus();
+}
+for (const input of [$("login").elements.username, $("login").elements.token]) {
+  input.oninput = () => {
+    showOtp(false);
+    $("error").textContent = "";
+  };
+}
 $("login").onsubmit = async (e) => {
   e.preventDefault();
+  const button = e.target.querySelector(".primary");
+  if (button.disabled) return;
+  button.disabled = true;
   $("error").textContent = "";
   try {
-    session = (await api("login", Object.fromEntries(new FormData(e.target))))
-      .session;
+    const form = e.target,
+      fields = Object.fromEntries(new FormData(form));
+    const result = await api("login", fields);
+    if (
+      fields.username !== form.elements.username.value ||
+      fields.token !== form.elements.token.value
+    )
+      return;
+    if (result.challenge) return showOtp(true);
+    session = result.session;
+    showOtp(false);
     sessionStorage.setItem("session", session);
     e.target.reset();
     await load();
   } catch (e) {
     $("error").textContent = e.message;
+  } finally {
+    button.disabled = false;
   }
 };
 $("logout").onclick = async () => {
@@ -249,12 +286,12 @@ function render({ languageOnly = false } = {}) {
   $("account").textContent =
     data.username + " · " + data.version + (viewer ? " · " + t("只读") : "");
   if (viewer && page === 5) page = 0;
-  document.querySelector("nav").innerHTML = [0, 1, 2, 4, 3, 5]
+  document.querySelector("nav").innerHTML = [0, 1, 2, 4, 3, 5, 6]
     .filter((i) => !viewer || i !== 5)
     .map((i) =>
       button(
         "page",
-        icon([0, 1, 2, 3, 8, 9][i]) + t(names[i]),
+        icon([0, 1, 2, 3, 8, 9, 10][i]) + t(names[i]),
         i,
         i === page ? "active" : "",
       ),
@@ -263,7 +300,8 @@ function render({ languageOnly = false } = {}) {
   $("crumb").textContent = document.querySelector("main h1").textContent = t(
     names[page],
   );
-  $("create").hidden = viewer || page === 5;
+  $("create").hidden = viewer || page >= 5;
+  if (page === 6) return securityPage();
   if (page === 5) return backupPage();
   const create = page === 1 || !data.apps.length;
   $("create").innerHTML = icon(4) + (create ? t("创建应用") : t("生成授权码"));
@@ -565,6 +603,88 @@ const toggle = (label, k, v) =>
   ">" +
   label +
   "</label>";
+function securityPage() {
+  const on = data.mfa;
+  view.innerHTML =
+    '<div class="panel backup"><h2>' +
+    t("双因素认证") +
+    " " +
+    badge(t(on ? "已启用" : "未启用"), on ? "ok" : "muted") +
+    "</h2><p>" +
+    esc(data.username) +
+    " · " +
+    t(
+      on
+        ? "登录时需要密钥和验证器中的动态码。"
+        : "启用后，登录时还需要验证器生成的 6 位动态码。",
+    ) +
+    "</p>" +
+    button(
+      "mfa",
+      t(on ? "关闭双因素认证" : "启用双因素认证"),
+      "",
+      on ? "" : "primary",
+    ) +
+    "</div>";
+}
+function mfaDialog() {
+  const on = data.mfa;
+  const title = t(on ? "关闭双因素认证" : "启用双因素认证");
+  const otp = field(
+    t("动态验证码"),
+    "otp",
+    "",
+    "text",
+    'required autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"',
+  );
+  const key = field(
+    t("管理员密钥"),
+    "token",
+    "",
+    "password",
+    'required autocomplete="current-password"',
+  );
+  modal(
+    title,
+    key +
+      (on ? otp : "") +
+      "<p>" +
+      t("变更后，其他设备上的会话将退出。") +
+      "</p>",
+    async (p) => {
+      if (on) return api("mfa_disable", p);
+      const { qr, secret } = await api("mfa_begin", p);
+      modal(
+        title,
+        "<p>" +
+          t(
+            "用验证器扫码或手动输入密钥，在 5 分钟内验证。请勿分享二维码或密钥。",
+          ) +
+          '</p><canvas id="qr"></canvas><code id="seed">' +
+          esc(secret) +
+          "</code>" +
+          otp,
+        (p) => api("mfa_confirm", p),
+        t("确认启用"),
+      );
+      const canvas = $("qr"),
+        size = qr.length + 8;
+      canvas.width = canvas.height = size * 6;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#000";
+      qr.forEach((row, y) =>
+        [...row].forEach((v, x) => {
+          if (v === "1") ctx.fillRect((x + 4) * 6, (y + 4) * 6, 6, 6);
+        }),
+      );
+      $("editor").elements.otp.focus();
+      return { keepOpen: true };
+    },
+    on ? t("确认关闭") : t("下一步"),
+  );
+}
 function backupPage() {
   view.innerHTML =
     '<div class="panel backup"><h2>' +
@@ -904,7 +1024,7 @@ $("editor").onsubmit = async (e) => {
   $("save").disabled = true;
   try {
     const r = await submit(p);
-    if (r.backup) return;
+    if (r.backup || r.keepOpen) return;
     if (r.replayed) {
       modal(
         t("已发码，请按编号查看或重发"),
@@ -958,6 +1078,8 @@ document.addEventListener("click", async (e) => {
   const a = data.apps.find((x) => x.app === id),
     i = data.items.find((x) => x.id === Number(id));
   switch (act) {
+    case "mfa":
+      return mfaDialog();
     case "export":
     case "import":
       return backupDialog(act);

@@ -70,9 +70,7 @@ let browser;
       .waitFor();
     await page.locator("[name=token]").fill("wrong");
     await click("Sign in");
-    await page
-      .getByText("Incorrect account, key or verification code")
-      .waitFor();
+    await page.getByText("Incorrect account or key").waitFor();
     await click("简体中文");
     await page.getByText("登录控制台").waitFor();
     assert.equal(await page.inputValue("[name=token]"), "wrong");
@@ -782,6 +780,83 @@ let browser;
       expires + 259200,
     );
     console.log("PASS restart persistence");
+    if (browser) {
+      const m = await browser.newPage({
+        locale: "en-US",
+        viewport: { width: 390, height: 800 },
+      });
+      m.setDefaultTimeout(5000);
+      const click = (name) =>
+        m.getByRole("button", { name, exact: true }).click();
+      await m.goto(url.slice(0, -6));
+      const keyInput = m.locator("#login [name=token]"),
+        codeInput = m.locator("#login [name=otp]");
+      assert(await codeInput.isHidden());
+      await keyInput.fill(token);
+      await click("Sign in");
+      await click("Account security");
+      await click("Enable two-factor authentication");
+      await m.locator("#editor [name=token]").fill(token);
+      await click("Continue");
+      await m.locator("#qr").waitFor();
+      const base32 = await m.locator("#seed").textContent();
+      const bits = [...base32]
+        .map((c) =>
+          "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+            .indexOf(c)
+            .toString(2)
+            .padStart(5, "0"),
+        )
+        .join("");
+      const secret = Buffer.from(
+        bits.match(/.{8}/g).map((b) => parseInt(b, 2)),
+      );
+      const code = (n) => {
+        const msg = Buffer.alloc(8);
+        msg.writeBigUInt64BE(BigInt(n));
+        const mac = crypto.createHmac("sha1", secret).update(msg).digest();
+        return String(
+          (mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1000000,
+        ).padStart(6, "0");
+      };
+      const tick = () => Math.floor(Date.now() / 30000);
+      if (Date.now() % 30000 > 27500)
+        await new Promise((resolve) => setTimeout(resolve, 2600));
+      const first = code(tick() - 1);
+      const editorOtp = m.locator("#editor [name=otp]");
+      await editorOtp.fill(first);
+      await click("Confirm and enable");
+      await m.getByText("Enabled", { exact: true }).waitFor();
+      assert.equal((await send(url, { op: "list" }, auth.session)).status, 401);
+      await click("Sign out");
+      assert(await codeInput.isHidden());
+      await keyInput.fill("wrong");
+      await click("Sign in");
+      await m.locator("#error").filter({ hasText: "Incorrect" }).waitFor();
+      assert(await codeInput.isHidden());
+      await keyInput.fill(token);
+      await click("Sign in");
+      await codeInput.waitFor();
+      await codeInput.fill(first);
+      await click("Sign in");
+      await m.locator("#error").filter({ hasText: "Invalid" }).waitFor();
+      await codeInput.fill(code(tick()));
+      await click("Sign in");
+      await click("Account security");
+      await click("Disable two-factor authentication");
+      await m.locator("#editor [name=token]").fill(token);
+      await editorOtp.fill(code(tick() + 1));
+      await click("Confirm and disable");
+      await m.getByText("Disabled", { exact: true }).waitFor();
+      await click("Sign out");
+      await keyInput.fill(token);
+      await click("Sign in");
+      await m.locator("#shell").waitFor();
+      assert(await codeInput.isHidden());
+      console.log(
+        "PASS MFA enrollment, conditional challenge, replay rejection, revocation and disable",
+      );
+    }
   } finally {
     restart.kill();
     await once(restart, "exit");

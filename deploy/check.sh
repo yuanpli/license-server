@@ -19,7 +19,7 @@ check 200 'id="login"' "$admin/"
 check 200 '#shell' "$admin/app.css"
 check 200 '/admin/backup' "$admin/app.js"
 check 200 'Export backup' "$admin/i18n.js"
-check 200 '"version":"0.2.0"' "$admin/healthz"
+check 200 '"version":"0.2.1"' "$admin/healthz"
 check 401 LOGIN_REQUIRED "$admin/admin" -H "Origin: $admin" -H 'Content-Type: application/json' -d '{"op":"list"}'
 check 401 LOGIN_REQUIRED "$admin/admin/backup" -H "Origin: $admin" -H 'Content-Type: application/octet-stream' -d ''
 check 400 'INVALID_' "$api/v1/apps/health-probe/verify" -H 'Content-Type: application/json' -d '{}'

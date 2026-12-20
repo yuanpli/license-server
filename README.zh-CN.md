@@ -1,10 +1,12 @@
-# License Server 0.2.0
+# License Server 0.2.1
 
 简体中文 · [English](README.md) · [产品路线图](ROADMAP.zh-CN.md) · [数据库选型](docs/storage.zh-CN.md) · [v0.2 升级与运维](docs/operations.zh-CN.md)
 
 独立的多应用授权服务，内置简体中文和英文 Web 控制台。一个 Rust 可执行文件包含全部静态资源，SQLite 存储授权及审计记录。支持 Linux 和 macOS。适合同一运营方管理的单实例服务，支持独立管理员、只读账号和可选双因素认证，不包含支付业务。
 
 **升级注意**　客户端验证协议保持 v1。管理端发码需要订单行编号或幂等键，授权列表改用 `licenses`，导入必须先预览。请在升级前阅读[管理接口与回退说明](docs/operations.zh-CN.md)。定时和异地备份需另行启用。
+
+登录后可在「账号安全」为当前账号启用或关闭双因素认证。只有已启用的账号在密钥验证通过后才会看到动态码输入框。
 
 ## 功能概览
 

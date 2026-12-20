@@ -152,17 +152,36 @@ async fn manage(
         if s.maintenance {
             return err(StatusCode::SERVICE_UNAVAILABLE, "MAINTENANCE");
         }
+        if matches!(op, "mfa_begin" | "mfa_confirm" | "mfa_disable") {
+            if !s.allowed(format!("mfa:{actor}"), 10) {
+                return err(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMIT");
+            }
+            let result = security::mfa(&mut s, &token, &actor, op, &p);
+            security::audit(
+                &s.security,
+                &actor,
+                op,
+                if result.is_ok() { "ok" } else { "failed" },
+            );
+            return serve(result);
+        }
         let read = matches!(op, "list" | "devices" | "device" | "licenses");
         if !read && role != "admin" {
             security::audit(&s.security, &actor, "permission", "denied");
             return err(StatusCode::FORBIDDEN, "FORBIDDEN");
         }
         if read {
+            let enabled = op == "list"
+                && match security::enabled(&s, &actor) {
+                    Ok(v) => v,
+                    Err(e) => return serve(Err(e)),
+                };
             let dir = s.dir.clone();
             drop(s);
             let mut result = admin::read(&dir, &p);
             if op == "list" {
                 if let Ok(v) = &mut result {
+                    v["mfa"] = json!(enabled);
                     v["username"] = json!(actor);
                     v["role"] = json!(role);
                     v["version"] = json!(VERSION);

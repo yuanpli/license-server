@@ -5,8 +5,30 @@ let locale =
 const english = {
   "使用账号和管理员密钥登录。": "Sign in with your account and admin key.",
   账号: "Account",
-  "动态验证码（如已启用）": "Authenticator code (if enabled)",
-  "账号、密钥或验证码不正确": "Incorrect account, key or verification code",
+  动态验证码: "Authenticator code",
+  账号安全: "Account security",
+  双因素认证: "Two-factor authentication",
+  已启用: "Enabled",
+  未启用: "Disabled",
+  启用双因素认证: "Enable two-factor authentication",
+  关闭双因素认证: "Disable two-factor authentication",
+  确认启用: "Confirm and enable",
+  确认关闭: "Confirm and disable",
+  下一步: "Continue",
+  "变更后，其他设备上的会话将退出。":
+    "This change will sign out your other sessions.",
+  "登录时需要密钥和验证器中的动态码。":
+    "Sign in with your key and an authenticator code.",
+  "启用后，登录时还需要验证器生成的 6 位动态码。":
+    "Once enabled, sign-in also requires a six-digit code from your authenticator.",
+  "用验证器扫码或手动输入密钥，在 5 分钟内验证。请勿分享二维码或密钥。":
+    "Scan with your authenticator or enter the setup key manually. Confirm within five minutes. Keep both private.",
+  账号或密钥不正确: "Incorrect account or key",
+  "安全设置已变化，请刷新后再试":
+    "Security settings changed. Refresh and try again.",
+  "验证码无效或已使用，请等待下一组验证码":
+    "Invalid or used code. Wait for the next code.",
+  "二维码已过期，请关闭后重新绑定": "Setup expired. Close and start again.",
   订单行编号: "Order line ID",
   "已发码，请按编号查看或重发":
     "Already issued. Look up these IDs to view or reissue",

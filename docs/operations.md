@@ -1,4 +1,4 @@
-# v0.2.0 upgrade and operations
+# v0.2.1 upgrade and operations
 
 [简体中文](operations.zh-CN.md) · [README](../README.md)
 
@@ -10,6 +10,12 @@
 4. Check the admin-only `GET /healthz` build and version and refresh an existing client. A downgrade requires the complete pre-upgrade copy and reconciliation of later writes. Older binaries lack the new permissions, deduplication and backup format.
 
 ## Identity and audit
+
+Open Account security after sign-in to manage two-factor authentication. Only enrolled accounts see a code prompt after key verification.
+
+Admins and viewers can manage their own settings. Select Enable two-factor authentication and re-enter your account key. Scan the locally generated QR code or enter the setup key into an authenticator. Keep both private. Confirm with a six-digit code within five minutes. Sign-in stays unchanged until confirmation. Disabling requires the key and an unused code. Changes keep this session and revoke the others.
+
+For enrolled accounts, a valid key without a code returns HTTP 401 with `MFA_REQUIRED`. Submit the original credentials again with `otp`. Wait for a fresh code after using one.
 
 Run individual commands as the service user with the same data root. Names use 2–48 lowercase letters, digits or hyphens. The default role is viewer. Viewers can inspect all apps, licenses, devices and business history. Admins can also modify licenses and manage full backups.
 

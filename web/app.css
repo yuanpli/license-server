@@ -616,3 +616,16 @@ footer button {
 .backup {
   padding: 22px;
 }
+
+#qr {
+  display: block;
+  width: min(244px, 100%);
+  margin: auto;
+  image-rendering: pixelated;
+}
+#seed {
+  display: block;
+  text-align: center;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

@@ -3,7 +3,60 @@ let locale =
   localStorage.getItem("language") ||
   (/^zh/i.test(navigator.language) ? "zh-CN" : "en");
 const english = {
-  "使用账号和管理员密钥登录。": "Sign in with your account and admin key.",
+  用户管理: "Users",
+  所有者: "Owner",
+  运营人员: "Operator",
+  只读用户: "Viewer",
+  创建用户: "Create user",
+  编辑用户: "Edit user",
+  启用账号: "Enable account",
+  禁用账号: "Disable account",
+  重置登录密钥: "Reset sign-in key",
+  重置双因素认证: "Reset MFA",
+  强制退出: "Sign out everywhere",
+  删除用户: "Delete user",
+  "账号|角色|状态|MFA|最近登录|应用范围|操作":
+    "Account|Role|Status|MFA|Last sign-in|App access|Actions",
+  已禁用: "Disabled",
+  正常: "Active",
+  更多操作: "More actions",
+  用户管理记录: "User management history",
+  "时间|操作人|操作|账号与结果": "Time|Actor|Action|Account and result",
+  当前所有者密钥: "Current owner key",
+  显示名称: "Display name",
+  角色: "Role",
+  所有当前及未来的应用: "All current and future apps",
+  "保存后，该用户需要重新登录。": "Saving signs this user out.",
+  请至少选择一个有效应用: "Select at least one valid app",
+  "仅查看授权范围内的数据。": "Read data for assigned apps.",
+  "可发码、延期、解绑和停用授权。":
+    "Issue, extend, unbind and disable licenses.",
+  "可管理授权和应用配置。只有全部应用权限允许创建应用。":
+    "Manage licenses and app settings. Creating apps requires access to all apps.",
+  "删除后无法恢复该账号，应用和授权记录将保留。":
+    "Account deletion is permanent. Apps and licenses are retained.",
+  "旧密钥立即失效。新密钥只显示一次。":
+    "The old key stops working immediately. The new key appears only once.",
+  "该用户下次登录将只需账号和密钥。":
+    "The next sign-in will require only the account and key.",
+  "恢复该账号的登录权限。": "Allow this account to sign in again.",
+  "该用户将退出所有会话，且无法登录。":
+    "End all sessions and block new sign-ins.",
+  "该用户需要在所有设备上重新登录。":
+    "Require this user to sign in again on all devices.",
+  "账号或角色无效，请使用 2–48 位小写字母、数字或连字符":
+    "Invalid account or role. Use 2–48 lowercase letters, digits or hyphens.",
+  "账号已存在或已被删除，请刷新后再试":
+    "Account exists or was deleted. Refresh and try again.",
+  暂无可访问的应用: "No apps available",
+  "登录密钥只显示一次，请安全交给用户":
+    "Share this key securely. It appears only once.",
+  "加载中…": "Loading…",
+
+  "使用账号和登录密钥登录。": "Enter your account and sign-in key.",
+  登录密钥: "Sign-in key",
+  输入登录密钥: "Enter your sign-in key",
+  登录密钥不正确: "Incorrect sign-in key",
   账号: "Account",
   动态验证码: "Authenticator code",
   账号安全: "Account security",

@@ -293,10 +293,10 @@ pub async fn handle(State(state): State<Shared>, h: HeaderMap, body: Body) -> Re
     let session = session_id(&h);
     {
         let mut s = state.lock().unwrap();
-        let Some((name, role)) = security::identity(&s, &session) else {
+        let Some(security::Identity { name, role, .. }) = security::identity(&s, &session) else {
             return err(StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED");
         };
-        if role != "admin" {
+        if role != "owner" {
             security::audit(&s.security, &name, "backup", "denied");
             return err(StatusCode::FORBIDDEN, "FORBIDDEN");
         }
@@ -326,14 +326,17 @@ pub async fn handle(State(state): State<Shared>, h: HeaderMap, body: Body) -> Re
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let s = state.lock().unwrap();
-        let Some((actor, role)) = security::identity(&s, &session) else {
+        let Some(security::Identity {
+            name: actor, role, ..
+        }) = security::identity(&s, &session)
+        else {
             return err(StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED");
         };
         let op = match opts.op.as_str() {
             "export" | "preview" | "import" => opts.op.as_str(),
             _ => "backup",
         };
-        if role != "admin" || !security::reauth(&s, &actor, &opts.token) {
+        if role != "owner" || !security::reauth(&s, &actor, &opts.token) {
             security::audit(&s.security, &actor, op, "denied");
             return err(StatusCode::FORBIDDEN, "LOGIN_FAILED");
         }

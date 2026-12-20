@@ -629,3 +629,26 @@ footer button {
   overflow-wrap: anywhere;
   user-select: all;
 }
+.userActions {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+.userActions [data-act="user_delete"] {
+  color: #b53434;
+}
+.userLog summary {
+  cursor: pointer;
+  padding: 18px;
+  font-weight: 600;
+}
+#appChoices {
+  max-height: 170px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 0 10px 10px;
+}
+#account {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}

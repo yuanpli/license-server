@@ -95,6 +95,56 @@ let browser;
     await page.getByText("已停用", { exact: true }).last().waitFor();
     await click("概览");
     console.log("PASS console login, app, batch, disable");
+    await click("用户管理");
+    await click("创建用户");
+    await page.locator("#editor [name=name]").fill("staff");
+    await page.locator("#editor [name=scope]").first().check();
+    await page.locator("#editor [name=token]").fill(token);
+    await click("保存");
+    await page.locator("#codes").waitFor();
+    const staffKey = await page.inputValue("#codes");
+    assert(staffKey.length > 40);
+    await click("关闭");
+    const staff = await browser.newPage({
+      locale: "en-US",
+      viewport: { width: 390, height: 800 },
+    });
+    staff.setDefaultTimeout(4500);
+    await staff.goto(admin);
+    await staff.locator("[name=username]").fill("staff");
+    await staff.locator("[name=token]").fill(staffKey);
+    await staff.getByRole("button", { name: "Sign in", exact: true }).click();
+    await staff.locator("#shell").waitFor();
+    assert.equal(
+      await staff.locator('nav [data-id="7"], nav [data-id="5"]').count(),
+      0,
+    );
+    assert(await staff.locator("#create").isHidden());
+    await click("编辑用户");
+    await page.locator("#editor [name=label]").fill("Support");
+    await page.locator("#editor [name=role]").selectOption("operator");
+    await page.locator("#editor [name=token]").fill(token);
+    await click("保存");
+    await page.getByText("Support", { exact: true }).waitFor();
+    await staff.locator("#reload").click();
+    await staff.locator("#login").waitFor();
+    await staff.close();
+    await click("更多操作");
+    await click("禁用账号");
+    await page.locator("#editor [name=token]").fill(token);
+    await click("禁用账号");
+    await page.getByText("已禁用", { exact: true }).waitFor();
+    await click("更多操作");
+    await click("删除用户");
+    await page.locator("#editor [name=token]").fill(token);
+    await click("删除用户");
+    await page
+      .getByText("Support", { exact: true })
+      .waitFor({ state: "detached" });
+    await click("概览");
+    console.log(
+      "PASS console account creation, one-time key, edit, disable and delete",
+    );
   } else
     await rpc("create", {
       app,

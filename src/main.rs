@@ -28,6 +28,7 @@ mod admin;
 mod backup;
 mod devices;
 mod security;
+mod users;
 mod verify;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DAY: i64 = 86400;
@@ -140,7 +141,13 @@ async fn manage(
             return security::login(&mut s, &p);
         }
         let token = session_id(&h);
-        let Some((actor, role)) = security::identity(&s, &token) else {
+        let Some(security::Identity {
+            name: actor,
+            role,
+            apps,
+            mfa,
+        }) = security::identity(&s, &token)
+        else {
             return err(StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED");
         };
         let op = p["op"].as_str().unwrap_or("");
@@ -165,23 +172,44 @@ async fn manage(
             );
             return serve(result);
         }
+        if op == "users" || op.starts_with("user_") {
+            if role != "owner" {
+                security::audit(&s.security, &actor, "users", "denied");
+                return err(StatusCode::FORBIDDEN, "FORBIDDEN");
+            }
+            if op == "users" {
+                return serve(users::list(&s.security));
+            }
+            if !s.allowed(format!("users:{actor}"), 30) {
+                return err(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMIT");
+            }
+            return users::change(&mut s, &actor, op, &p);
+        }
         let read = matches!(op, "list" | "devices" | "device" | "licenses");
-        if !read && role != "admin" {
+        let app = p["app"].as_str().unwrap_or("");
+        let in_scope = apps
+            .as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| id == app));
+        let allowed = match op {
+            "create" => matches!(role.as_str(), "owner" | "admin") && apps.is_none(),
+            "edit" => matches!(role.as_str(), "owner" | "admin") && in_scope,
+            "generate" | "disable" | "enable" | "note" | "extend" | "replace" | "unbind" => {
+                matches!(role.as_str(), "owner" | "admin" | "operator") && in_scope
+            }
+            _ => read && (app.is_empty() || in_scope),
+        };
+        if !allowed {
             security::audit(&s.security, &actor, "permission", "denied");
             return err(StatusCode::FORBIDDEN, "FORBIDDEN");
         }
         if read {
-            let enabled = op == "list"
-                && match security::enabled(&s, &actor) {
-                    Ok(v) => v,
-                    Err(e) => return serve(Err(e)),
-                };
             let dir = s.dir.clone();
             drop(s);
-            let mut result = admin::read(&dir, &p);
+            let mut result = admin::read(&dir, &p, apps.as_deref());
             if op == "list" {
                 if let Ok(v) = &mut result {
-                    v["mfa"] = json!(enabled);
+                    v["mfa"] = json!(mfa);
+                    v["all_apps"] = json!(apps.is_none());
                     v["username"] = json!(actor);
                     v["role"] = json!(role);
                     v["version"] = json!(VERSION);

@@ -17,12 +17,24 @@ fn code() -> String {
         .collect::<Vec<_>>()
         .join("-")
 }
-pub fn read(dir: &std::path::Path, p: &Value) -> Result<Value> {
+pub fn read(dir: &std::path::Path, p: &Value, scope: Option<&[String]>) -> Result<Value> {
     // A read transaction pins one WAL snapshot without taking the writer lock.
     let db = Connection::open_with_flags(
         dir.join("license.db"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
     )?;
+    // Shadow the business tables on this request's private connection. Apply
+    // scope before joins, aggregates and pagination, including unfiltered reads.
+    if let Some(ids) = scope {
+        db.execute_batch("CREATE TEMP TABLE allowed_apps(app TEXT PRIMARY KEY);")?;
+        db.execute(
+            "INSERT INTO allowed_apps SELECT value FROM json_each(?)",
+            [serde_json::to_string(ids)?],
+        )?;
+        for table in ["apps", "licenses", "devices", "audit", "device_policy"] {
+            db.execute_batch(&format!("CREATE TEMP VIEW {table} AS SELECT * FROM main.{table} WHERE app IN (SELECT app FROM allowed_apps)"))?;
+        }
+    }
     let tx = db.unchecked_transaction()?;
     let db = &*tx;
     let t = now();

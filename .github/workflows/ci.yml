@@ -27,6 +27,7 @@ jobs:
       - run: UI=1 BIN=target/release/license-server node tests/smoke.cjs
       - run: sudo apt-get update && sudo apt-get install -y nginx rclone
       - run: BIN=target/release/license-server python3 tests/operations.py
+      - run: BIN=target/release/license-server python3 tests/users.py
       - run: sudo env BIN="$PWD/target/release/license-server" sh tests/proxy.sh
   package:
     needs: test

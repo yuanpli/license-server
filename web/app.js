@@ -10,7 +10,7 @@ function translateShell() {
   document.documentElement.lang = locale;
   document.title = "License Server · " + t("授权控制台");
   for (const [el, key] of labels) el.textContent = t(key);
-  $("login").elements.token.placeholder = t("输入管理员密钥");
+  $("login").elements.token.placeholder = t("输入登录密钥");
   $("reload").title = t("刷新");
   $("reload").setAttribute("aria-label", t("刷新"));
   $("close").setAttribute("aria-label", locale === "en" ? "Close" : "关闭");
@@ -51,6 +51,9 @@ const icon = (i) =>
 paths.push("M2 4h14v12H2zM9 16v4m-4 0h8M16 9h6v11h-6z");
 paths.push("M12 3v12m-4-4 4 4 4-4M4 14v6h16v-6");
 paths.push("M12 2 3 6v6c0 5 5 8 9 10 4-2 9-5 9-10V6zM8 12l3 3 5-6");
+paths.push(
+  "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 3a4 4 0 0 1 0 8M17 14a5 5 0 0 1 5 5v2",
+);
 const names = [
   "概览",
   "应用管理",
@@ -59,6 +62,7 @@ const names = [
   "设备管理",
   "备份迁移",
   "账号安全",
+  "用户管理",
 ];
 const verbs = {
   create: "创建应用",
@@ -133,6 +137,8 @@ function notify(msg) {
 function signOut() {
   sessionStorage.removeItem("session");
   session = null;
+  directory = null;
+  userRequest++;
   data = null;
   page = index = 0;
   app = status = query = platform = "";
@@ -168,6 +174,9 @@ async function responseJSON(r) {
   if (!v || typeof v !== "object") throw httpError(r);
   if (!r.ok) {
     const messages = {
+      INVALID_SCOPE: "请至少选择一个有效应用",
+      INVALID_USER: "账号或角色无效，请使用 2–48 位小写字母、数字或连字符",
+      USER_CONFLICT: "账号已存在或已被删除，请刷新后再试",
       MFA_CHANGED: "安全设置已变化，请刷新后再试",
       INVALID_OTP: "验证码无效或已使用，请等待下一组验证码",
       MFA_EXPIRED: "二维码已过期，请关闭后重新绑定",
@@ -176,7 +185,7 @@ async function responseJSON(r) {
       FORBIDDEN: "没有操作权限",
       MAINTENANCE: "正在恢复备份，请稍后再试",
       STALE_PREVIEW: "数据已变化，请重新预览",
-      LOGIN_FAILED: "管理员密钥不正确",
+      LOGIN_FAILED: "登录密钥不正确",
       INVALID_BACKUP: "导入失败，请检查备份文件、密码和磁盘空间。",
       BACKUP_TOO_LARGE: "备份超过 64 MiB 上限",
       BACKUP_BUSY: "其他备份操作正在进行",
@@ -282,16 +291,18 @@ function switchPage(p, id = "") {
   render();
 }
 function render({ languageOnly = false } = {}) {
-  const viewer = data.role === "viewer";
+  const viewer = data.role === "viewer",
+    owner = data.role === "owner",
+    canCreate = data.all_apps && (owner || data.role === "admin");
   $("account").textContent =
     data.username + " · " + data.version + (viewer ? " · " + t("只读") : "");
-  if (viewer && page === 5) page = 0;
-  document.querySelector("nav").innerHTML = [0, 1, 2, 4, 3, 5, 6]
-    .filter((i) => !viewer || i !== 5)
+  if (!owner && (page === 5 || page === 7)) page = 0;
+  document.querySelector("nav").innerHTML = [0, 1, 2, 4, 3, 5, 7, 6]
+    .filter((i) => owner || (i !== 5 && i !== 7))
     .map((i) =>
       button(
         "page",
-        icon([0, 1, 2, 3, 8, 9, 10][i]) + t(names[i]),
+        icon([0, 1, 2, 3, 8, 9, 10, 11][i]) + t(names[i]),
         i,
         i === page ? "active" : "",
       ),
@@ -301,9 +312,11 @@ function render({ languageOnly = false } = {}) {
     names[page],
   );
   $("create").hidden = viewer || page >= 5;
+  if (page === 7) return usersPage(languageOnly);
   if (page === 6) return securityPage();
   if (page === 5) return backupPage();
   const create = page === 1 || !data.apps.length;
+  if (create && !canCreate) $("create").hidden = true;
   $("create").innerHTML = icon(4) + (create ? t("创建应用") : t("生成授权码"));
   $("create").onclick = () => (create ? edit() : generate());
   const metrics = [
@@ -313,6 +326,11 @@ function render({ languageOnly = false } = {}) {
     [t("7 天内到期"), data.metrics.soon, 7],
   ];
   if (!data.apps.length) {
+    if (!canCreate) {
+      view.innerHTML =
+        '<div class="panel empty">' + t("暂无可访问的应用") + "</div>";
+      return;
+    }
     view.innerHTML =
       '<div class="panel empty">' +
       icon(1) +
@@ -533,7 +551,9 @@ function apps(rows) {
       a.refresh + t(" 小时"),
       a.issue ? badge(t("允许"), "ok") : badge(t("关闭"), "muted"),
       button("codes", t("授权码"), a.app) +
-        (data.role === "viewer" ? "" : button("edit", t("配置"), a.app)),
+        (!["owner", "admin"].includes(data.role)
+          ? ""
+          : button("edit", t("配置"), a.app)),
     ]),
   );
 }
@@ -603,6 +623,189 @@ const toggle = (label, k, v) =>
   ">" +
   label +
   "</label>";
+const roles = {
+  owner: "所有者",
+  admin: "管理员",
+  operator: "运营人员",
+  viewer: "只读用户",
+};
+const userActions = {
+  user_add: "创建用户",
+  user_edit: "编辑用户",
+  user_enable: "启用账号",
+  user_disable: "禁用账号",
+  user_rotate: "重置登录密钥",
+  user_reset_mfa: "重置双因素认证",
+  user_revoke: "强制退出",
+  user_delete: "删除用户",
+};
+let directory,
+  userRequest = 0;
+async function usersPage(languageOnly) {
+  $("create").hidden = false;
+  $("create").innerHTML = icon(4) + t("创建用户");
+  $("create").onclick = () => userDialog();
+  if (!languageOnly || !directory) {
+    const request = ++userRequest;
+    view.innerHTML = '<div class="panel empty">' + t("加载中…") + "</div>";
+    try {
+      const result = await api("users");
+      if (request !== userRequest || page !== 7 || data?.role !== "owner")
+        return;
+      directory = result;
+    } catch (e) {
+      if (request === userRequest && page === 7) view.textContent = e.message;
+      return;
+    }
+  }
+  view.innerHTML =
+    '<div class="panel">' +
+    table(
+      t("账号|角色|状态|MFA|最近登录|应用范围|操作"),
+      directory.users.map((u) => [
+        "<strong>" +
+          esc(u.label || u.name) +
+          "</strong>" +
+          (u.label ? "<small>" + esc(u.name) + "</small>" : ""),
+        t(roles[u.role]),
+        badge(t(u.disabled ? "已禁用" : "正常"), u.disabled ? "bad" : "ok"),
+        t(u.mfa ? "已启用" : "未启用"),
+        u.last_login ? date(u.last_login) : "—",
+        u.apps === null ? t("全部应用") : u.apps.map(appName).join(" · "),
+        u.role === "owner"
+          ? button("page", t("账号安全"), 6)
+          : button("user_edit", t("编辑用户"), u.name) +
+            button("user_manage", t("更多操作"), u.name),
+      ]),
+    ) +
+    '</div><details class="panel userLog"><summary>' +
+    t("用户管理记录") +
+    "</summary>" +
+    table(
+      t("时间|操作人|操作|账号与结果"),
+      directory.events.map((e) => [
+        date(e.at),
+        esc(e.actor),
+        esc(userActions[e.action] ? t(userActions[e.action]) : e.action),
+        esc(e.result),
+      ]),
+    ) +
+    "</details>";
+}
+function ownerKey() {
+  return field(
+    t("当前所有者密钥"),
+    "token",
+    "",
+    "password",
+    'required autocomplete="current-password"',
+  );
+}
+function userDialog(u) {
+  const op = u ? "user_edit" : "user_add";
+  const all = u?.apps === null;
+  modal(
+    t(userActions[op]),
+    field(
+      t("账号"),
+      "name",
+      u?.name,
+      "text",
+      u
+        ? "readonly"
+        : 'required pattern="[-a-z0-9]{2,48}" maxlength="48" autocomplete="off" placeholder="team-01"',
+    ) +
+      field(t("显示名称"), "label", u?.label, "text", 'maxlength="64"') +
+      "<label>" +
+      t("角色") +
+      '<select name="role">' +
+      ["viewer", "operator", "admin"]
+        .map(
+          (r) =>
+            '<option value="' +
+            r +
+            '" ' +
+            ((u?.role || "viewer") === r ? "selected" : "") +
+            ">" +
+            t(roles[r]) +
+            "</option>",
+        )
+        .join("") +
+      "</select></label>" +
+      '<p id="roleInfo"></p>' +
+      toggle(t("所有当前及未来的应用"), "all", all) +
+      '<div id="appChoices">' +
+      data.apps
+        .map(
+          (a) =>
+            '<label><input type="checkbox" name="scope" value="' +
+            esc(a.app) +
+            '" ' +
+            (u?.apps?.includes(a.app) ? "checked" : "") +
+            ">" +
+            esc(a.name) +
+            " · " +
+            esc(a.app) +
+            "</label>",
+        )
+        .join("") +
+      "</div>" +
+      ownerKey() +
+      (u ? "<p>" + t("保存后，该用户需要重新登录。") + "</p>" : ""),
+    ({ name, label, role, token, all }) => {
+      const apps = all ? null : new FormData($("editor")).getAll("scope");
+      if (apps && !apps.length) throw Error(t("请至少选择一个有效应用"));
+      return api(op, { name, label, role, token, apps });
+    },
+    t("保存"),
+  );
+  const form = $("editor").elements;
+  function explain() {
+    $("appChoices").hidden = form.namedItem("all").checked;
+    $("roleInfo").textContent = t(
+      {
+        viewer: "仅查看授权范围内的数据。",
+        operator: "可发码、延期、解绑和停用授权。",
+        admin: "可管理授权和应用配置。只有全部应用权限允许创建应用。",
+      }[form.namedItem("role").value],
+    );
+  }
+  form.namedItem("all").onchange = form.namedItem("role").onchange = explain;
+  explain();
+}
+function manageUser(u) {
+  const actions = [
+    u.disabled ? "user_enable" : "user_disable",
+    "user_revoke",
+    "user_rotate",
+    ...(u.mfa ? ["user_reset_mfa"] : []),
+    "user_delete",
+  ];
+  modal(
+    t("更多操作") + " · " + u.name,
+    '<div class="userActions">' +
+      actions.map((op) => button(op, t(userActions[op]), u.name, "")).join("") +
+      "</div>",
+    null,
+  );
+}
+function confirmUser(op, u) {
+  const info = {
+    user_delete: "删除后无法恢复该账号，应用和授权记录将保留。",
+    user_rotate: "旧密钥立即失效。新密钥只显示一次。",
+    user_reset_mfa: "该用户下次登录将只需账号和密钥。",
+    user_enable: "恢复该账号的登录权限。",
+    user_disable: "该用户将退出所有会话，且无法登录。",
+    user_revoke: "该用户需要在所有设备上重新登录。",
+  };
+  modal(
+    t(userActions[op]) + " · " + u.name,
+    "<p>" + t(info[op]) + "</p>" + ownerKey(),
+    ({ token }) => api(op, { name: u.name, token }),
+    t(userActions[op]),
+  );
+}
+
 function securityPage() {
   const on = data.mfa;
   view.innerHTML =
@@ -638,7 +841,7 @@ function mfaDialog() {
     'required autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"',
   );
   const key = field(
-    t("管理员密钥"),
+    t("登录密钥"),
     "token",
     "",
     "password",
@@ -850,7 +1053,7 @@ function edit(a) {
         "text",
         a
           ? "readonly"
-          : 'required placeholder="demo-nas" pattern="[a-z0-9-]{2,48}"',
+          : 'required placeholder="demo-nas" pattern="[-a-z0-9]{2,48}"',
       ) +
       '<div class="split">' +
       num(t("试用天数"), "days", a?.days ?? 7) +
@@ -1025,7 +1228,16 @@ $("editor").onsubmit = async (e) => {
   try {
     const r = await submit(p);
     if (r.backup || r.keepOpen) return;
-    if (r.replayed) {
+    if (r.key) {
+      modal(
+        t("登录密钥只显示一次，请安全交给用户"),
+        '<textarea id="codes" rows="2" readonly>' +
+          esc(r.key) +
+          "</textarea>" +
+          button("copy", t("复制全部"), "", "primary"),
+        null,
+      );
+    } else if (r.replayed) {
       modal(
         t("已发码，请按编号查看或重发"),
         "<p>" + esc(r.ids.map((id) => "#" + id).join(", ")) + "</p>",
@@ -1077,6 +1289,13 @@ document.addEventListener("click", async (e) => {
   const { act, id } = b.dataset;
   const a = data.apps.find((x) => x.app === id),
     i = data.items.find((x) => x.id === Number(id));
+  if (act.startsWith("user_")) {
+    const u = directory?.users.find((x) => x.name === id);
+    if (!u) return;
+    if (act === "user_edit") return userDialog(u);
+    if (act === "user_manage") return manageUser(u);
+    return confirmUser(act, u);
+  }
   switch (act) {
     case "mfa":
       return mfaDialog();

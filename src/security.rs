@@ -10,10 +10,25 @@ pub struct Session {
     pending: Option<(Vec<u8>, i64)>,
 }
 pub fn open(root: &Path) -> Result<Connection> {
-    let db = Connection::open(root.join("security.db"))?;
+    let mut db = Connection::open(root.join("security.db"))?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS accounts(name TEXT PRIMARY KEY,secret TEXT,role TEXT NOT NULL,otp BLOB,last_step INTEGER DEFAULT -1,epoch TEXT NOT NULL);
-    INSERT OR IGNORE INTO accounts(name,role,epoch) VALUES('admin','admin','initial');
+    INSERT OR IGNORE INTO accounts(name,role,epoch) VALUES('admin','owner','initial');
     CREATE TABLE IF NOT EXISTS security_log(id INTEGER PRIMARY KEY,at INTEGER,actor TEXT,action TEXT,result TEXT);")?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == 0 {
+        tx.execute_batch(
+            "
+            ALTER TABLE accounts ADD COLUMN label TEXT NOT NULL DEFAULT '';
+            ALTER TABLE accounts ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE accounts ADD COLUMN apps TEXT;
+            ALTER TABLE accounts ADD COLUMN last_login INTEGER;
+            UPDATE accounts SET role='owner' WHERE name='admin';
+            UPDATE accounts SET last_login=(SELECT max(at) FROM security_log
+              WHERE actor=accounts.name AND action='login' AND result='ok');
+            PRAGMA user_version=1;",
+        )?;
+    }
+    tx.commit()?;
     Ok(db)
 }
 pub fn audit(db: &Connection, name: &str, action: &str, result: &str) {
@@ -41,12 +56,13 @@ fn step(seed: &[u8], otp: &str) -> Option<i64> {
 struct Account {
     secret: String,
     role: String,
+    apps: Option<String>,
     otp: Option<Vec<u8>>,
     epoch: String,
 }
 fn account(s: &Service, name: &str) -> Result<Account> {
     let mut a = s.security.query_row(
-        "SELECT coalesce(secret,''),role,otp,epoch FROM accounts WHERE name=?",
+        "SELECT coalesce(secret,''),role,otp,epoch,apps FROM accounts WHERE name=? AND disabled=0",
         [name],
         |r| {
             Ok(Account {
@@ -54,6 +70,7 @@ fn account(s: &Service, name: &str) -> Result<Account> {
                 role: r.get(1)?,
                 otp: r.get(2)?,
                 epoch: r.get(3)?,
+                apps: r.get(4)?,
             })
         },
     )?;
@@ -69,13 +86,33 @@ impl Account {
         hash(&format!("{}:{}", self.epoch, self.secret))
     }
 }
-pub fn identity(s: &Service, id: &str) -> Option<(String, String)> {
+pub struct Identity {
+    pub name: String,
+    pub role: String,
+    pub apps: Option<Vec<String>>,
+    pub mfa: bool,
+}
+pub fn identity(s: &Service, id: &str) -> Option<Identity> {
     let v = s.sessions.get(id)?;
     let a = account(s, &v.name).ok()?;
-    (v.until > now() && v.stamp == a.stamp()).then(|| (v.name.clone(), a.role))
+    if v.until <= now() || v.stamp != a.stamp() {
+        return None;
+    }
+    let apps = a
+        .apps
+        .as_deref()
+        .map(serde_json::from_str::<Vec<String>>)
+        .transpose()
+        .ok()?;
+    Some(Identity {
+        name: v.name.clone(),
+        role: a.role,
+        apps,
+        mfa: a.otp.is_some(),
+    })
 }
 pub fn reauth(s: &Service, name: &str, token: &str) -> bool {
-    account(s, name).is_ok_and(|a| a.role == "admin" && a.secret == hash(token.trim()))
+    account(s, name).is_ok_and(|a| a.role == "owner" && a.secret == hash(token.trim()))
 }
 pub fn login(s: &mut Service, p: &Value) -> Response {
     let name = p["username"].as_str().unwrap_or("").trim();
@@ -112,6 +149,16 @@ pub fn login(s: &mut Service, p: &Value) -> Response {
         audit(&s.security, actor, "login", "failed");
         return err(StatusCode::UNAUTHORIZED, "LOGIN_FAILED");
     };
+    if s.security
+        .execute(
+            "UPDATE accounts SET last_login=? WHERE name=? AND epoch=? AND disabled=0",
+            params![now(), name, a.epoch],
+        )
+        .ok()
+        != Some(1)
+    {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "SERVER_ERROR");
+    }
     let session = random(32);
     s.sessions.insert(
         hash(&session),
@@ -124,14 +171,6 @@ pub fn login(s: &mut Service, p: &Value) -> Response {
     );
     audit(&s.security, name, "login", "ok");
     Json(json!({"session":session,"username":name,"role":a.role})).into_response()
-}
-
-pub fn enabled(s: &Service, name: &str) -> Result<bool> {
-    Ok(s.security.query_row(
-        "SELECT otp IS NOT NULL FROM accounts WHERE name=?",
-        [name],
-        |r| r.get(0),
-    )?)
 }
 
 // The account is always taken from the authenticated session. A pending seed
@@ -216,12 +255,15 @@ pub fn command(root: &Path, args: &[String]) -> Result<()> {
         return Ok(());
     }
     let name = args.get(1).ok_or(anyhow!(
-        "account <add|rotate|role|remove|revoke|mfa|reset-mfa> NAME [admin|viewer]"
+        "account <add|rotate|role|remove|revoke|mfa|reset-mfa> NAME [admin|operator|viewer]"
     ))?;
     ensure!(valid_id(name), "invalid account name");
     let epoch = random(24);
     let role = args.get(2).map(String::as_str).unwrap_or("viewer");
-    ensure!(matches!(role, "admin" | "viewer"), "invalid role");
+    ensure!(
+        matches!(role, "admin" | "operator" | "viewer"),
+        "invalid role"
+    );
     let exists = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM accounts WHERE name=?)",
         [name],

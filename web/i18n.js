@@ -1,8 +1,7 @@
 "use strict";
-const locale =
+let locale =
   localStorage.getItem("language") ||
   (/^zh/i.test(navigator.language) ? "zh-CN" : "en");
-document.documentElement.lang = locale;
 const english = {
   备份迁移: "Backups",
   备份与迁移: "Backup and migration",

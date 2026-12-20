@@ -22,7 +22,7 @@ cargo build --locked --release
 ./target/release/license-server
 ```
 
-Open http://127.0.0.1:9081 and sign in with the random key from `data/admin.key`. The console defaults to Simplified Chinese for Chinese browser locales and English otherwise. Select **English** or **简体中文** on the sign-in screen or in the console to switch. The browser remembers your choice. Switching reloads the overview if you are signed in.
+Open http://127.0.0.1:9081 and sign in with the random key from `data/admin.key`. The console defaults to Simplified Chinese for Chinese browser locales and English otherwise. Select **English** or **简体中文** on the sign-in screen or in the console to switch. The browser remembers your choice. Switching languages keeps you signed in on the current page with your filters and search text intact.
 
 Keep the key out of chats, screenshots and URLs. The browser stores the session token in the current tab for up to eight hours. Signing out or restarting the service invalidates it. To rotate the admin key, stop the server, move the old `admin.key` to secure storage, run `init` again and restart. Leave app signing keys in place.
 

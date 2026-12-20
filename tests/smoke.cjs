@@ -73,6 +73,7 @@ let browser;
     await page.getByText("Incorrect admin key").waitFor();
     await click("简体中文");
     await page.getByText("登录控制台").waitFor();
+    assert.equal(await page.inputValue("[name=token]"), "wrong");
     await page.locator("[name=token]").fill(token);
     await click("登录控制台");
     await page.locator(".empty").waitFor();
@@ -338,6 +339,22 @@ let browser;
     await p.getByText(/查看关联设备/).click();
     await p.getByText("验证记录").waitFor();
     await p.getByRole("button", { name: "关闭", exact: true }).click();
+    async function switchLanguage(name, heading) {
+      const requests = [];
+      const watch = (r) => requests.push(r.url());
+      p.on("request", watch);
+      await p.getByRole("button", { name, exact: true }).click();
+      await p.getByRole("heading", { name: heading, exact: true }).waitFor();
+      assert.equal(await p.locator("#login").isVisible(), false);
+      assert.deepEqual(requests, []);
+      p.off("request", watch);
+    }
+    await p.context().setOffline(true);
+    await switchLanguage("English", "Devices");
+    assert.equal(await p.inputValue("#platform"), "nas");
+    await p.getByText("DS923+", { exact: true }).waitFor();
+    await switchLanguage("简体中文", "设备管理");
+    await p.context().setOffline(false);
     async function checkNavigation() {
       for (const [width, height] of [
         [1280, 720],
@@ -404,8 +421,24 @@ let browser;
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
-    await p.getByRole("button", { name: "English", exact: true }).click();
-    await p.getByRole("heading", { name: "Overview", exact: true }).waitFor();
+    await p.locator("#filter").selectOption(app);
+    await p.locator("#status").selectOption({ label: "已停用" });
+    await p.locator("#query").fill("demo");
+    await switchLanguage("English", "Licenses");
+    assert.equal(await p.inputValue("#filter"), app);
+    assert.equal(await p.inputValue("#query"), "demo");
+    assert.equal(
+      await p.locator("#status option:checked").textContent(),
+      "Disabled",
+    );
+    await p
+      .locator("#results .badge")
+      .filter({ hasText: "Disabled" })
+      .first()
+      .waitFor();
+    console.log(
+      "PASS in-place language switching without navigation or API requests",
+    );
     assert.equal(await p.locator("html").getAttribute("lang"), "en");
     assert(
       await p.evaluate(

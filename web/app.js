@@ -2,18 +2,36 @@
 const $ = (id) => document.getElementById(id),
   dialog = document.querySelector("dialog"),
   view = $("view");
-document.title = "License Server · " + t("授权控制台");
-for (const el of document.querySelectorAll("[data-i18n]"))
-  el.textContent = t(el.textContent);
-$("login").elements.token.placeholder = t("输入管理员密钥");
-$("reload").title = t("刷新");
-$("reload").setAttribute("aria-label", t("刷新"));
-if (locale === "en") $("close").setAttribute("aria-label", "Close");
+const labels = Array.from(document.querySelectorAll("[data-i18n]"), (el) => [
+  el,
+  el.textContent,
+]);
+function translateShell() {
+  document.documentElement.lang = locale;
+  document.title = "License Server · " + t("授权控制台");
+  for (const [el, key] of labels) el.textContent = t(key);
+  $("login").elements.token.placeholder = t("输入管理员密钥");
+  $("reload").title = t("刷新");
+  $("reload").setAttribute("aria-label", t("刷新"));
+  $("close").setAttribute("aria-label", locale === "en" ? "Close" : "关闭");
+  for (const button of document.querySelectorAll(".language"))
+    button.textContent = locale === "en" ? "简体中文" : "English";
+}
+translateShell();
 for (const button of document.querySelectorAll(".language")) {
-  button.textContent = locale === "en" ? "简体中文" : "English";
   button.onclick = () => {
-    localStorage.setItem("language", locale === "en" ? "zh-CN" : "en");
-    location.reload();
+    locale = locale === "en" ? "zh-CN" : "en";
+    localStorage.setItem("language", locale);
+    translateShell();
+    $("error").textContent = "";
+    $("toast").hidden = true;
+    if (data) {
+      const top = window.scrollY;
+      const left = view.querySelector(".scroll")?.scrollLeft;
+      render({ languageOnly: true });
+      if (left) view.querySelector(".scroll")?.scrollTo(left, 0);
+      window.scrollTo(0, top);
+    }
   };
 }
 const paths = [
@@ -33,25 +51,25 @@ const icon = (i) =>
 paths.push("M2 4h14v12H2zM9 16v4m-4 0h8M16 9h6v11h-6z");
 paths.push("M12 3v12m-4-4 4 4 4-4M4 14v6h16v-6");
 const names = [
-  t("概览"),
-  t("应用管理"),
-  t("授权码管理"),
-  t("操作记录"),
-  t("设备管理"),
-  t("备份迁移"),
+  "概览",
+  "应用管理",
+  "授权码管理",
+  "操作记录",
+  "设备管理",
+  "备份迁移",
 ];
 const verbs = {
-  create: t("创建应用"),
-  edit: t("编辑应用"),
-  generate: t("生成授权码"),
-  activate: t("激活授权"),
-  trial: t("开始试用"),
-  enable: t("恢复授权"),
-  disable: t("停用授权"),
-  extend: t("延期"),
-  note: t("修改备注"),
-  unbind: t("解绑并重发"),
-  replace: t("重发授权码"),
+  create: "创建应用",
+  edit: "编辑应用",
+  generate: "生成授权码",
+  activate: "激活授权",
+  trial: "开始试用",
+  enable: "恢复授权",
+  disable: "停用授权",
+  extend: "延期",
+  note: "修改备注",
+  unbind: "解绑并重发",
+  replace: "重发授权码",
 };
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -90,19 +108,19 @@ const appName = (id) => esc(data.apps.find((a) => a.app === id)?.name || id);
 const badge = (text, style) =>
   '<span class="badge ' + style + '">' + text + "</span>";
 function state(i) {
-  if (i.converted) return t("已转换");
-  if (i.disabled) return t("已停用");
-  if (i.expires && i.expires <= data.now) return t("已到期");
-  if (!i.device) return t("未绑定");
-  return i.kind === "trial" ? t("试用中") : t("已激活");
+  if (i.converted) return "已转换";
+  if (i.disabled) return "已停用";
+  if (i.expires && i.expires <= data.now) return "已到期";
+  if (!i.device) return "未绑定";
+  return i.kind === "trial" ? "试用中" : "已激活";
 }
 const colors = {
-  [t("已转换")]: "muted",
-  [t("已停用")]: "bad",
-  [t("已到期")]: "warn",
-  [t("未绑定")]: "muted",
-  [t("试用中")]: "trial",
-  [t("已激活")]: "ok",
+  已转换: "muted",
+  已停用: "bad",
+  已到期: "warn",
+  未绑定: "muted",
+  试用中: "trial",
+  已激活: "ok",
 };
 function notify(msg) {
   clearTimeout(timer);
@@ -141,8 +159,6 @@ async function api(op, p = {}) {
 }
 async function load() {
   data = await api("list");
-  for (const event of data.events)
-    event.detail = auditDetail(event.action, event.detail);
   $("login").hidden = true;
   $("shell").hidden = false;
   render();
@@ -179,19 +195,20 @@ function switchPage(p, id = "") {
   index = 0;
   render();
 }
-function render() {
+function render({ languageOnly = false } = {}) {
   document.querySelector("nav").innerHTML = [0, 1, 2, 4, 3, 5]
     .map((i) =>
       button(
         "page",
-        icon([0, 1, 2, 3, 8, 9][i]) + names[i],
+        icon([0, 1, 2, 3, 8, 9][i]) + t(names[i]),
         i,
         i === page ? "active" : "",
       ),
     )
     .join("");
-  $("crumb").textContent = document.querySelector("main h1").textContent =
-    names[page];
+  $("crumb").textContent = document.querySelector("main h1").textContent = t(
+    names[page],
+  );
   $("create").hidden = page === 5;
   if (page === 5) return backupPage();
   const create = page === 1 || !data.apps.length;
@@ -200,13 +217,13 @@ function render() {
   const rows = data.items;
   const metrics = [
     [t("接入应用"), data.apps.length, 1],
-    [t("已激活"), rows.filter((i) => state(i) === t("已激活")).length, 6],
-    [t("试用中"), rows.filter((i) => state(i) === t("试用中")).length, 3],
+    [t("已激活"), rows.filter((i) => state(i) === "已激活").length, 6],
+    [t("试用中"), rows.filter((i) => state(i) === "试用中").length, 3],
     [
       t("7 天内到期"),
       rows.filter(
         (i) =>
-          [t("已激活"), t("试用中")].includes(state(i)) &&
+          ["已激活", "试用中"].includes(state(i)) &&
           i.expires &&
           i.expires <= data.now + 604800,
       ).length,
@@ -258,7 +275,7 @@ function render() {
         "</option>",
     )
     .join("");
-  if (page === 4) return devicePage(options);
+  if (page === 4) return devicePage(options, languageOnly);
   view.innerHTML =
     '<div class="panel"><div class="filters"><input id="query" placeholder="' +
     [
@@ -290,10 +307,12 @@ function render() {
         Object.keys(colors)
           .map(
             (v) =>
-              "<option " +
+              '<option value="' +
+              v +
+              '" ' +
               (v === status ? "selected" : "") +
               ">" +
-              v +
+              t(v) +
               "</option>",
           )
           .join("") +
@@ -322,8 +341,8 @@ function results() {
         a.suffix,
         a.note,
         a.device,
-        a.detail,
-        verbs[a.action],
+        auditDetail(a.action, a.detail),
+        t(verbs[a.action]),
         "#" + a.id,
       ]
         .join(" ")
@@ -412,7 +431,7 @@ function licenses(rows) {
         (i.kind === "trial" ? t("自动试用") : "•••• " + esc(i.suffix)) +
         "</small>",
       appName(i.app),
-      badge(state(i), colors[state(i)]),
+      badge(t(state(i)), colors[state(i)]),
       esc(i.device || "—"),
       i.expires ? date(i.expires) : i.days ? i.days + t(" 天") : t("长期"),
       esc(i.note || "—"),
@@ -424,10 +443,10 @@ function events(rows) {
   return table(
     t("操作|应用|授权编号|说明|时间"),
     rows.map((i) => [
-      esc(verbs[i.action]),
+      esc(t(verbs[i.action])),
       appName(i.app),
       i.id ? "#" + i.id : "—",
-      esc(i.detail || "—"),
+      esc(auditDetail(i.action, i.detail) || "—"),
       date(i.at),
     ]),
   );
@@ -615,7 +634,7 @@ function edit(a) {
       Object.entries(groups)
         .map(([k, n]) =>
           toggle(
-            n,
+            t(n),
             k,
             a?.policy?.[k] ?? !["hardware", "environment"].includes(k),
           ),
@@ -688,7 +707,7 @@ function details(i) {
     "<p>" +
       appName(i.app) +
       "　" +
-      badge(state(i), colors[state(i)]) +
+      badge(t(state(i)), colors[state(i)]) +
       "</p>" +
       "<p>" +
       t("创建时间　") +
@@ -724,7 +743,7 @@ function details(i) {
             .map((o) =>
               button(
                 o,
-                verbs[o],
+                t(verbs[o]),
                 i.id,
                 ["disable", "unbind"].includes(o) ? "danger" : "",
               ),
@@ -742,7 +761,7 @@ function operation(op, i) {
     unbind: t("旧码失效并释放设备，生成新码。原截止时间不变。"),
   };
   modal(
-    verbs[op] + " #" + i.id,
+    t(verbs[op]) + " #" + i.id,
     op === "note"
       ? field(t("备注"), "note", i.note, "text", 'maxlength="80"')
       : op === "extend"
@@ -857,53 +876,53 @@ document.addEventListener("click", async (e) => {
 if (session) load().catch((e) => ($("error").textContent = e.message));
 
 const groups = {
-  versions: t("应用版本与变更历史"),
-  basic: t("平台、设备型号与系统"),
-  hardware: t("硬件规格"),
-  environment: t("语言、时区与代理开关"),
-  diagnostics: t("验证状态和错误摘要"),
+  versions: "应用版本与变更历史",
+  basic: "平台、设备型号与系统",
+  hardware: "硬件规格",
+  environment: "语言、时区与代理开关",
+  diagnostics: "验证状态和错误摘要",
 };
 const platforms = {
   nas: "NAS",
-  desktop: t("桌面应用"),
-  mobile: t("移动应用"),
-  mini_program: t("小程序"),
-  extension: t("浏览器插件"),
-  web: t("网页"),
-  other: t("其他"),
+  desktop: "桌面应用",
+  mobile: "移动应用",
+  mini_program: "小程序",
+  extension: "浏览器插件",
+  web: "网页",
+  other: "其他",
 };
 const fieldNames = {
-  platform: t("平台"),
-  device_type: t("设备类型"),
-  manufacturer: t("厂商"),
-  model: t("型号"),
-  os_name: t("操作系统"),
-  os_version: t("系统版本"),
-  os_build: t("系统构建"),
-  architecture: t("架构"),
-  deployment: t("部署方式"),
-  runtime: t("运行框架"),
-  runtime_version: t("框架版本"),
-  browser: t("浏览器"),
-  browser_version: t("浏览器版本"),
+  platform: "平台",
+  device_type: "设备类型",
+  manufacturer: "厂商",
+  model: "型号",
+  os_name: "操作系统",
+  os_version: "系统版本",
+  os_build: "系统构建",
+  architecture: "架构",
+  deployment: "部署方式",
+  runtime: "运行框架",
+  runtime_version: "框架版本",
+  browser: "浏览器",
+  browser_version: "浏览器版本",
   manifest_version: "Manifest",
-  host: t("宿主平台"),
-  host_version: t("宿主版本"),
-  base_library: t("基础库"),
-  distribution: t("分发环境"),
-  cpu_model: t("处理器"),
-  cpu_cores: t("核心数"),
-  memory_bucket: t("内存范围"),
-  virtualized: t("虚拟化"),
-  timezone: t("时区"),
-  locale: t("系统语言"),
-  app_language: t("应用语言"),
-  proxy_enabled: t("配置代理"),
-  app_version: t("应用版本"),
-  build_number: t("构建号"),
-  release_channel: t("发布渠道"),
-  install_channel: t("安装来源"),
-  sdk_version: t("SDK 版本"),
+  host: "宿主平台",
+  host_version: "宿主版本",
+  base_library: "基础库",
+  distribution: "分发环境",
+  cpu_model: "处理器",
+  cpu_cores: "核心数",
+  memory_bucket: "内存范围",
+  virtualized: "虚拟化",
+  timezone: "时区",
+  locale: "系统语言",
+  app_language: "应用语言",
+  proxy_enabled: "配置代理",
+  app_version: "应用版本",
+  build_number: "构建号",
+  release_channel: "发布渠道",
+  install_channel: "安装来源",
+  sdk_version: "SDK 版本",
 };
 let platform = "",
   serial = 0,
@@ -925,14 +944,14 @@ function select(label, id, values, chosen) {
           '" ' +
           (k === chosen ? "selected" : "") +
           ">" +
-          v +
+          t(v) +
           "</option>",
       )
       .join("") +
     "</select>"
   );
 }
-function devicePage(options) {
+function devicePage(options, languageOnly) {
   view.innerHTML =
     '<div class="panel">' +
     '<div class="filters">' +
@@ -956,7 +975,7 @@ function devicePage(options) {
     select(
       t("验证结果"),
       "status",
-      { ok: t("成功"), error: t("异常"), unknown: t("暂无记录") },
+      { ok: "成功", error: "异常", unknown: "暂无记录" },
       status,
     ) +
     "</div>" +
@@ -979,7 +998,8 @@ function devicePage(options) {
       clearTimeout(delay);
       delay = setTimeout(deviceResults, 150);
     };
-  deviceResults();
+  if (!languageOnly) deviceResults();
+  else if (data.deviceResults) renderDevices(data.deviceResults);
 }
 const joinInfo = (...v) => esc(v.filter((x) => x).join(" ") || "—");
 const verifyBadge = (d) =>
@@ -991,6 +1011,7 @@ const verifyBadge = (d) =>
 async function deviceResults() {
   if (page !== 4 || !session) return;
   const ticket = ++serial;
+  data.deviceResults = null;
   try {
     const res = await api("devices", {
       page: index,
@@ -1000,41 +1021,45 @@ async function deviceResults() {
       platform,
     });
     if (ticket !== serial || page !== 4 || !session) return;
-    $("results").innerHTML =
-      table(
-        t("设备|应用|平台与系统|应用版本|最近请求|验证结果|操作"),
-        res.devices.map((d) => {
-          const b = d.info.basic || {},
-            v = d.info.version || {};
-          return [
-            "<strong>" +
-              esc(b.model || b.browser || b.host || t("未上报型号")) +
-              "</strong><small>…" +
-              esc(d.suffix) +
-              "</small>",
-            appName(d.app),
-            esc(platforms[b.platform] || "—") +
-              "<small>" +
-              joinInfo(b.os_name, b.os_version) +
-              "</small>",
-            joinInfo(v.app_version, v.build_number),
-            date(d.seen),
-            verifyBadge(d),
-            button("device", t("详情"), d.app + ":" + d.id),
-          ];
-        }),
-      ) +
-      '<div class="pager">' +
-      "<small>" +
-      t("第 {n} 页").replace("{n}", index + 1) +
-      "</small>" +
-      (index ? button("devicePrev", t("上一页")) : "") +
-      (res.more ? button("deviceNext", t("下一页")) : "") +
-      "</div>";
+    data.deviceResults = res;
+    renderDevices(res);
   } catch (e) {
     if (ticket === serial && page === 4 && $("results"))
       $("results").textContent = e.message;
   }
+}
+function renderDevices(res) {
+  $("results").innerHTML =
+    table(
+      t("设备|应用|平台与系统|应用版本|最近请求|验证结果|操作"),
+      res.devices.map((d) => {
+        const b = d.info.basic || {},
+          v = d.info.version || {};
+        return [
+          "<strong>" +
+            esc(b.model || b.browser || b.host || t("未上报型号")) +
+            "</strong><small>…" +
+            esc(d.suffix) +
+            "</small>",
+          appName(d.app),
+          esc(t(platforms[b.platform]) || "—") +
+            "<small>" +
+            joinInfo(b.os_name, b.os_version) +
+            "</small>",
+          joinInfo(v.app_version, v.build_number),
+          date(d.seen),
+          verifyBadge(d),
+          button("device", t("详情"), d.app + ":" + d.id),
+        ];
+      }),
+    ) +
+    '<div class="pager">' +
+    "<small>" +
+    t("第 {n} 页").replace("{n}", index + 1) +
+    "</small>" +
+    (index ? button("devicePrev", t("上一页")) : "") +
+    (res.more ? button("deviceNext", t("下一页")) : "") +
+    "</div>";
 }
 function pairs(title, entries) {
   return entries.length
@@ -1062,9 +1087,9 @@ async function deviceDetails(key) {
       pairs(
         title,
         Object.entries(d.info[g] || {}).map(([k, v]) => [
-          fieldNames[k],
+          t(fieldNames[k]),
           k === "platform"
-            ? platforms[v]
+            ? t(platforms[v])
             : typeof v === "boolean"
               ? v
                 ? t("是")
@@ -1086,7 +1111,7 @@ async function deviceDetails(key) {
       (link
         ? button(
             "detail",
-            t("关联授权 #") + d.license + " · " + state(link) + " ›",
+            t("关联授权 #") + d.license + " · " + t(state(link)) + " ›",
             d.license,
           )
         : "<p>" + t("暂无关联授权") + "</p>") +

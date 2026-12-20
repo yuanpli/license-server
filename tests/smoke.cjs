@@ -1,0 +1,409 @@
+const { spawn, execFileSync } = require("node:child_process"),
+  fs = require("node:fs"),
+  crypto = require("node:crypto"),
+  assert = require("node:assert/strict");
+const bin = process.env.BIN || "target/debug/license-server",
+  dir = fs.mkdtempSync(require("os").tmpdir() + "/license-test-");
+const env = {
+  ...process.env,
+  LICENSE_DATA: dir,
+  API_ADDR: "127.0.0.1:0",
+  ADMIN_ADDR: "127.0.0.1:0",
+};
+execFileSync(bin, ["init"], { env });
+const token = fs.readFileSync(dir + "/admin.key", "utf8"),
+  proc = spawn(bin, [], { env, stdio: ["ignore", "pipe", "inherit"] });
+const rand = (n) => crypto.randomBytes(n).toString("base64url"),
+  enc = (x) => Buffer.from(JSON.stringify(x)).toString("base64url");
+const pub = (k) =>
+  k.export({ format: "der", type: "spki" }).subarray(-32).toString("base64url");
+function device() {
+  let k = crypto.generateKeyPairSync("ed25519");
+  return { id: rand(32), key: pub(k.publicKey), secret: k.privateKey };
+}
+let browser;
+(async () => {
+  const [, admin, api] = (
+    await new Promise((resolve, reject) => {
+      proc.stdout.once("data", (b) => resolve(String(b)));
+      proc.once("exit", () => reject(Error("listen failed")));
+    })
+  ).match(/Console (\S+)\s+API (\S+)/);
+  const send = (url, p, auth) =>
+    fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + auth,
+      },
+      body: JSON.stringify(p),
+    });
+  assert.equal((await send(api + "/admin", {})).status, 404);
+  assert.equal((await send(admin + "/admin", { op: "list" })).status, 401);
+  const session = (
+    await (await send(admin + "/admin", { op: "login", token })).json()
+  ).session;
+  async function rpc(op, p = {}) {
+    let r = await send(admin + "/admin", { op, ...p }, session);
+    const v = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(v));
+    return v;
+  }
+  const app = "demo-nas";
+  if (process.env.UI) {
+    const { chromium } = require("playwright");
+    browser = await chromium.launch({ channel: "chrome", headless: true });
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 780 },
+    });
+    page.setDefaultTimeout(4500);
+    page.on("pageerror", (e) => {
+      console.error(e);
+      process.exitCode = 1;
+    });
+    const click = async (n) =>
+      page.getByRole("button", { name: n, exact: true }).first().click();
+    await page.goto(admin);
+    await page.locator("[name=token]").fill(token);
+    await click("登录控制台");
+    await page.locator(".empty").waitFor();
+    await click("创建应用");
+    await page.locator("[name=name]").fill("示例应用 Demo");
+    await page.locator("[name=app]").fill(app);
+    await click("保存");
+    await page.getByText("示例应用 Demo", { exact: true }).first().waitFor();
+    await click("生成授权码");
+    await page.locator("[name=count]").fill("3");
+    await click("生成");
+    await page.locator("#codes").waitFor();
+    assert.equal((await page.inputValue("#codes")).split("\n").length, 3);
+    await click("关闭");
+    await click("授权码管理");
+    await click("详情");
+    await click("停用授权");
+    await click("确认");
+    await page.getByText("已停用", { exact: true }).last().waitFor();
+    await click("概览");
+    console.log("PASS console login, app, batch, disable");
+  } else
+    await rpc("create", {
+      app,
+      name: "Demo",
+      days: 7,
+      offline: 7,
+      refresh: 24,
+      issue: true,
+      trial: true,
+    });
+  await rpc("create", {
+    app: "other",
+    name: "Other",
+    days: 10,
+    offline: 4,
+    refresh: 24,
+    issue: true,
+    trial: true,
+  });
+  const keys = (await rpc("list")).apps;
+  const decode = (s) => Buffer.from(s, "base64url");
+  async function verify(d, op, extra = {}, a = app, nonce = rand(16)) {
+    const payload = enc({
+      device: d.id,
+      public_key: d.key,
+      time: Math.floor(Date.now() / 1000),
+      nonce,
+      op,
+      ...extra,
+    });
+    const signature = crypto
+      .sign(null, Buffer.from("v1/" + a + "/request/" + payload), d.secret)
+      .toString("base64url");
+    const r = await send(api + "/v1/apps/" + a + "/verify", {
+      payload,
+      signature,
+    });
+    const v = await r.json();
+    if (v.error) return { status: v.error };
+    const key = crypto.createPublicKey({
+      key: Buffer.concat([
+        Buffer.from("302a300506032b6570032100", "hex"),
+        decode(keys.find((x) => x.app === a).publicKey),
+      ]),
+      format: "der",
+      type: "spki",
+    });
+    assert(
+      crypto.verify(
+        null,
+        Buffer.from("v1/" + a + "/response/" + v.payload),
+        key,
+        decode(v.signature),
+      ),
+    );
+    const ret = JSON.parse(decode(v.payload));
+    assert.equal(ret.nonce, nonce);
+    return ret;
+  }
+  const a = device(),
+    b = device(),
+    nonce = rand(16);
+  const trial = await verify(a, "trial", {}, app, nonce);
+  assert.equal(trial.status, "OK");
+  assert.equal(trial.expires - trial.time, 604800);
+  assert.equal((await verify(a, "trial", {}, app, nonce)).status, "REPLAY");
+  assert.equal((await verify(a, "trial")).expires, trial.expires);
+  assert.equal(
+    (await verify({ ...a, secret: b.secret }, "trial")).status,
+    "INVALID_PROOF",
+  );
+  assert.equal((await verify(a, "trial", {}, "other")).status, "OK");
+  const {
+    codes: [code],
+  } = await rpc("generate", { app, count: 1, days: 30 });
+  assert.equal(
+    (await verify(a, "activate", { code }, "other")).status,
+    "INVALID_LICENSE",
+  );
+  const pair = await Promise.all(
+    [a, b].map((d) => verify(d, "activate", { code })),
+  );
+  assert.deepEqual(pair.map((x) => x.status).sort(), ["DEVICE_LIMIT", "OK"]);
+  const i = pair.findIndex((x) => x.status === "OK"),
+    d = [a, b][i],
+    { id, expires } = pair[i];
+  if (d === a) assert.equal(expires, trial.expires + 30 * 86400);
+  assert.equal((await verify(d, "activate", { code })).expires, expires);
+  assert.equal((await verify(d, "refresh", { id })).status, "OK");
+  assert.equal((await verify(d, "trial")).status, "REVOKED");
+  async function act(op) {
+    const list = await rpc("list");
+    assert(!JSON.stringify(list).includes(code));
+    return rpc(op, {
+      app,
+      id,
+      rev: list.items.find((x) => x.id === id).rev,
+      days: 3,
+    });
+  }
+  await act("disable");
+  assert.equal((await verify(d, "refresh", { id })).status, "REVOKED");
+  await act("enable");
+  await act("extend");
+  assert.equal((await verify(d, "refresh", { id })).expires, expires + 259200);
+  const fresh = (await act("unbind")).codes[0];
+  assert.equal((await verify(d, "refresh", { id })).status, "UNBOUND");
+  assert.equal(
+    (await verify(d, "activate", { code })).status,
+    "INVALID_LICENSE",
+  );
+  assert.equal(
+    (await verify(b, "activate", { code: fresh })).expires,
+    expires + 259200,
+  );
+  const expired = await verify(device(), "trial", { first_open: 1 });
+  assert.equal(expired.status, "EXPIRED");
+  await rpc("edit", {
+    app,
+    name: "示例应用 Demo",
+    days: 7,
+    offline: 7,
+    refresh: 24,
+    issue: false,
+    trial: false,
+  });
+  assert.equal((await verify(device(), "trial")).status, "TRIAL_DISABLED");
+  assert.equal((await verify(b, "refresh", { id })).status, "OK");
+  await rpc("edit", {
+    app,
+    name: "示例应用 Demo",
+    days: 7,
+    offline: 7,
+    refresh: 24,
+    issue: true,
+    trial: true,
+  });
+  console.log(
+    "PASS signatures, isolation, concurrent activation, expiry, suspension, extension and transfer",
+  );
+  const sample = device(),
+    metadata = {
+      consent: true,
+      metadata_version: 1,
+      app_version: "0.23.0",
+      build_number: "0008",
+      platform: "nas",
+      device_info: {
+        model: "DS923+",
+        manufacturer: "Synology",
+        os_name: "DSM",
+        os_version: "7.2.2",
+        architecture: "x86_64",
+        serial: "secret",
+      },
+      environment: { timezone: "Asia/Shanghai" },
+      platform_info: { deployment: "SPK", cpu_cores: 4 },
+    };
+  const demo = await verify(sample, "trial", { metadata });
+  const devices = async (f = {}) =>
+    (await rpc("devices", { app, ...f })).devices;
+  const owner = (await devices({ platform: "nas", query: "DS923" }))[0];
+  const detail = () => rpc("device", { app, id: owner.id });
+  assert.equal(owner.license, demo.id);
+  assert.equal(owner.info.environment, undefined);
+  assert.equal(owner.info.hardware, undefined);
+  assert(!JSON.stringify(owner).includes("secret"));
+  assert.equal(
+    (
+      await send(
+        admin + "/admin",
+        { op: "device", app: "other", id: owner.id },
+        session,
+      )
+    ).status,
+    400,
+  );
+  await verify(sample, "trial", { metadata });
+  await verify(sample, "refresh", {
+    id: demo.id,
+    metadata: { ...metadata, build_number: "0009" },
+  });
+  await verify(sample, "refresh", { id: demo.id });
+  assert.equal((await detail()).versions.length, 2);
+  assert.equal((await detail()).checks, 4);
+  await verify({ ...device(), id: sample.id }, "refresh", {
+    id: demo.id,
+    metadata,
+  });
+  assert.equal((await detail()).checks, 4);
+  for (let j = 0; j < 2; j++)
+    await verify(sample, "activate", { code: "invalid" });
+  assert.equal((await detail()).errors[0].count, 2);
+  assert.equal((await detail()).consecutive, 2);
+  assert((await devices({ status: "error" })).some((x) => x.id === owner.id));
+  await verify(sample, "trial");
+  assert.equal((await detail()).consecutive, 0);
+  const templates = [
+    ["mobile", "iPhone 15", "iOS", "18.6"],
+    ["desktop", "MacBook Pro", "macOS", "15.5"],
+    ["extension", "Chrome", "Windows", "11"],
+    ["mini_program", "WeChat", "Android", "15"],
+  ];
+  for (const [platform, model, os_name, os_version] of templates) {
+    await verify(
+      device(),
+      "trial",
+      {
+        metadata: {
+          consent: true,
+          metadata_version: 1,
+          platform,
+          device_info: { model, os_name, os_version },
+          app_version: "1.2.0",
+        },
+      },
+      "other",
+    );
+    assert.equal((await devices({ app: "other", platform })).length, 1);
+  }
+  console.log(
+    "PASS device ownership, metadata, platform filters, history, failure grouping",
+  );
+  if (browser) {
+    const p = browser.contexts()[0].pages()[0];
+    await p.locator("#reload").click();
+    await p.getByText("Other", { exact: true }).first().waitFor();
+    await p.locator("#toast").waitFor({ state: "hidden" });
+    await p.screenshot({ path: "target/console.png" });
+    await p.getByRole("button", { name: "设备管理", exact: true }).click();
+    await p.getByText("DS923+", { exact: true }).waitFor();
+    await p.screenshot({ path: "target/devices.png" });
+    await p.locator("#platform").selectOption("nas");
+    await p
+      .locator("tr")
+      .filter({ hasText: "DS923+" })
+      .getByText("详情")
+      .click();
+    await p.getByText("验证记录").waitFor();
+    await p.screenshot({ path: "target/device-detail.png" });
+    await p.getByText(/关联授权 #/).click();
+    await p.getByText(/查看关联设备/).click();
+    await p.getByText("验证记录").waitFor();
+    await p.getByRole("button", { name: "关闭", exact: true }).click();
+    await p.setViewportSize({ width: 390, height: 800 });
+    await p.getByRole("button", { name: "授权码管理", exact: true }).click();
+    assert(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    );
+    await p.getByText("退出", { exact: true }).click();
+    await p.locator("#login").waitFor();
+    console.log("PASS mobile and logout");
+  }
+  const edit = (policy) =>
+    rpc("edit", {
+      app,
+      name: "Demo",
+      days: 7,
+      offline: 7,
+      refresh: 24,
+      trial: true,
+      issue: true,
+      policy,
+    });
+  await edit({ hardware: true, environment: true });
+  await verify(sample, "trial", { metadata });
+  assert.equal((await detail()).info.hardware.cpu_cores, 4);
+  assert.equal((await detail()).info.environment.timezone, "Asia/Shanghai");
+  await edit({
+    versions: false,
+    basic: false,
+    hardware: false,
+    environment: false,
+    diagnostics: false,
+  });
+  assert.deepEqual((await detail()).versions, []);
+  assert.deepEqual((await detail()).errors, []);
+  assert.deepEqual((await detail()).info, {});
+  await verify(sample, "trial", { metadata });
+  assert.deepEqual((await detail()).info, {});
+  await edit({});
+  await verify(sample, "trial", { metadata });
+  await verify(sample, "trial", { metadata: { consent: false } });
+  assert.deepEqual((await detail()).info, {});
+  assert.deepEqual((await detail()).versions, []);
+  console.log("PASS collection policy, opt-out and removal");
+  const { once } = require("node:events");
+  const ended = once(proc, "exit");
+  proc.kill();
+  await ended;
+  const restart = spawn(bin, [], { env, stdio: ["ignore", "pipe", "inherit"] });
+  try {
+    const [line] = await once(restart.stdout, "data");
+    const url = String(line).match(/Console (\S+)/)[1] + "/admin";
+    assert.equal((await send(url, { op: "list" }, session)).status, 401);
+    const auth = await (await send(url, { op: "login", token })).json();
+    const state = await (await send(url, { op: "list" }, auth.session)).json();
+    assert.equal(
+      state.apps.find((x) => x.app === app).publicKey,
+      keys.find((x) => x.app === app).publicKey,
+    );
+    assert.equal(
+      state.items.find((x) => x.id === id).expires,
+      expires + 259200,
+    );
+    console.log("PASS restart persistence");
+  } finally {
+    restart.kill();
+    await once(restart, "exit");
+  }
+})()
+  .catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    if (browser) await browser.close();
+    proc.kill();
+    fs.rmSync(dir, { recursive: true });
+  });

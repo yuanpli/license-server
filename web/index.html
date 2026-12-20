@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>License Server · 授权控制台</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <form id="login">
+      <div class="brand"><i></i>License Server</div>
+      <h1>登录授权控制台</h1>
+      <p>使用服务器初始化时生成的管理员密钥。</p>
+      <label
+        >管理员密钥<input
+          name="token"
+          type="password"
+          required
+          autocomplete="current-password"
+          placeholder="输入管理员密钥"
+      /></label>
+      <button class="primary">登录控制台</button>
+      <p id="error" role="alert"></p>
+    </form>
+    <div id="shell" hidden>
+      <aside>
+        <div class="brand"><i></i>License Server</div>
+        <small>控制台</small>
+        <nav></nav>
+        <footer>
+          <span id="account">管理员 · 0.1.1</span><button id="logout">退出</button>
+        </footer>
+      </aside>
+      <main>
+        <header>
+          <div>
+            <small>授权控制台　 /　 <span id="crumb"></span></small>
+            <h1></h1>
+          </div>
+          <section>
+            <button id="reload" aria-label="刷新" title="刷新"></button
+            ><button id="create" class="primary"></button>
+          </section>
+        </header>
+        <div id="view"></div>
+      </main>
+    </div>
+    <dialog>
+      <form id="editor">
+        <header>
+          <h2></h2>
+          <button type="button" id="close" aria-label="关闭">×</button>
+        </header>
+        <div id="fields"></div>
+        <p id="problem" role="alert"></p>
+        <section>
+          <button type="button" id="cancel">取消</button
+          ><button class="primary" id="save">确认</button>
+        </section>
+      </form>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

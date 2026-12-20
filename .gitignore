@@ -1,0 +1,12 @@
+/target/
+/data/
+.env
+*.db*
+*.key
+.DS_Store
+
+.env.*
+!.env.example
+*.pem
+*.sqlite*
+/backups/

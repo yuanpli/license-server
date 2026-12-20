@@ -1,0 +1,26 @@
+[Unit]
+Description=License Server
+After=network.target
+
+[Service]
+Type=simple
+User=license-server
+Group=license-server
+WorkingDirectory=/var/lib/license-server
+StateDirectory=license-server
+StateDirectoryMode=0700
+Environment=LICENSE_DATA=/var/lib/license-server
+ExecStart=/opt/license-server/license-server
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

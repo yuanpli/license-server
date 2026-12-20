@@ -4,6 +4,30 @@ const locale =
   (/^zh/i.test(navigator.language) ? "zh-CN" : "en");
 document.documentElement.lang = locale;
 const english = {
+  备份迁移: "Backups",
+  备份与迁移: "Backup and migration",
+  "备份包含全部应用、授权、设备、操作记录和应用签名私钥，不包含管理员密钥和登录会话。":
+    "Backups include all apps, licenses, devices, activity and private signing keys. The admin key and sessions stay on this server.",
+  "请单独保管备份密码，遗失后无法恢复。仅导入可信来源的 .lsbak 文件，大小上限为 64 MiB。":
+    "Store the password separately. Lost passwords cannot be recovered. Only import trusted .lsbak files up to 64 MiB.",
+  导出备份: "Export backup",
+  导入备份: "Import backup",
+  确认替换: "Replace all data",
+  下载备份: "Download backup",
+  "导入将替换所有应用、授权和签名私钥，并使所有会话失效。请先导出当前数据。导入后使用本机管理员密钥重新登录。":
+    "Import replaces all apps, licenses and signing keys and signs everyone out. Export the current data first. Sign back in with this server’s admin key.",
+  备份文件: "Backup file",
+  "备份密码（至少 12 个字符）": "Backup password (at least 12 characters)",
+  我确认替换当前全部数据: "I agree to replace all current data",
+  再次输入备份密码: "Repeat backup password",
+  两次输入的密码不一致: "Passwords do not match",
+  "备份超过 64 MiB 上限": "Backup exceeds the 64 MiB limit",
+  "处理中…": "Working…",
+  "导入失败，请检查备份文件、密码和磁盘空间。":
+    "Import failed. Check the file, password and available disk space.",
+  其他备份操作正在进行: "Another backup operation is in progress",
+  "已恢复备份，请重新登录": "Backup restored. Sign in again.",
+
   概览: "Overview",
   应用管理: "Apps",
   授权码管理: "Licenses",

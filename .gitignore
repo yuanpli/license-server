@@ -10,3 +10,4 @@
 *.pem
 *.sqlite*
 /backups/
+*.lsbak

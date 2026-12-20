@@ -31,12 +31,14 @@ const icon = (i) =>
   paths[i] +
   '"/></svg>';
 paths.push("M2 4h14v12H2zM9 16v4m-4 0h8M16 9h6v11h-6z");
+paths.push("M12 3v12m-4-4 4 4 4-4M4 14v6h16v-6");
 const names = [
   t("概览"),
   t("应用管理"),
   t("授权码管理"),
   t("操作记录"),
   t("设备管理"),
+  t("备份迁移"),
 ];
 const verbs = {
   create: t("创建应用"),
@@ -178,11 +180,11 @@ function switchPage(p, id = "") {
   render();
 }
 function render() {
-  document.querySelector("nav").innerHTML = [0, 1, 2, 4, 3]
+  document.querySelector("nav").innerHTML = [0, 1, 2, 4, 3, 5]
     .map((i) =>
       button(
         "page",
-        icon(i === 4 ? 8 : i) + names[i],
+        icon([0, 1, 2, 3, 8, 9][i]) + names[i],
         i,
         i === page ? "active" : "",
       ),
@@ -190,6 +192,8 @@ function render() {
     .join("");
   $("crumb").textContent = document.querySelector("main h1").textContent =
     names[page];
+  $("create").hidden = page === 5;
+  if (page === 5) return backupPage();
   const create = page === 1 || !data.apps.length;
   $("create").innerHTML = icon(4) + (create ? t("创建应用") : t("生成授权码"));
   $("create").onclick = () => (create ? edit() : generate());
@@ -464,6 +468,115 @@ const toggle = (label, k, v) =>
   ">" +
   label +
   "</label>";
+function backupPage() {
+  view.innerHTML =
+    '<div class="panel backup"><h2>' +
+    t("备份与迁移") +
+    "</h2><p>" +
+    t(
+      "备份包含全部应用、授权、设备、操作记录和应用签名私钥，不包含管理员密钥和登录会话。",
+    ) +
+    "</p><p>" +
+    t(
+      "请单独保管备份密码，遗失后无法恢复。仅导入可信来源的 .lsbak 文件，大小上限为 64 MiB。",
+    ) +
+    '</p><div class="actions">' +
+    button("export", t("导出备份"), "", "primary") +
+    button("import", t("导入备份"), "", "") +
+    "</div></div>";
+}
+function backupDialog(op) {
+  const importing = op === "import";
+  const action = importing ? t("确认替换") : t("下载备份");
+  modal(
+    importing ? t("导入备份") : t("导出备份"),
+    (importing
+      ? '<p class="danger">' +
+        t(
+          "导入将替换所有应用、授权和签名私钥，并使所有会话失效。请先导出当前数据。导入后使用本机管理员密钥重新登录。",
+        ) +
+        "</p><label>" +
+        t("备份文件") +
+        '<input type="file" name="file" required accept=".lsbak"></label>'
+      : "") +
+      field(
+        t("管理员密钥"),
+        "token",
+        "",
+        "password",
+        'required autocomplete="off"',
+      ) +
+      field(
+        t("备份密码（至少 12 个字符）"),
+        "password",
+        "",
+        "password",
+        'required minlength="12" maxlength="256" autocomplete="new-password"',
+      ) +
+      (importing
+        ? '<label><input type="checkbox" name="replace" required>' +
+          t("我确认替换当前全部数据") +
+          "</label>"
+        : field(
+            t("再次输入备份密码"),
+            "repeat",
+            "",
+            "password",
+            'required autocomplete="new-password"',
+          )),
+    async ({ file, token, password, repeat, replace }) => {
+      if (Array.from(password).length < 12)
+        throw Error(t("备份密码（至少 12 个字符）"));
+      if (!importing && password !== repeat)
+        throw Error(t("两次输入的密码不一致"));
+      if (file?.size > 64 * 1024 * 1024) throw Error(t("备份超过 64 MiB 上限"));
+      $("save").textContent = t("处理中…");
+      try {
+        const header =
+          JSON.stringify({ op, token, password, replace: !!replace }) + "\n";
+        const r = await fetch("/admin/backup", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + session },
+          body: new Blob(file ? [header, file] : [header], {
+            type: "application/octet-stream",
+          }),
+        });
+        if (r.status === 401) {
+          signOut();
+          throw Error(t("登录已失效，请重新登录"));
+        }
+        if (!r.ok) {
+          const errors = {
+            LOGIN_FAILED: t("管理员密钥不正确"),
+            INVALID_BACKUP: t("导入失败，请检查备份文件、密码和磁盘空间。"),
+            BACKUP_TOO_LARGE: t("备份超过 64 MiB 上限"),
+            BACKUP_BUSY: t("其他备份操作正在进行"),
+            RATE_LIMIT: t("操作过于频繁，请稍后重试"),
+          };
+          throw Error(errors[(await r.json()).error] || t("操作失败"));
+        }
+        if (importing) {
+          signOut();
+          notify(t("已恢复备份，请重新登录"));
+        } else {
+          download(await r.blob(), "licenses-" + Date.now() + ".lsbak");
+          dialog.close();
+        }
+        return { backup: true };
+      } finally {
+        $("save").textContent = action;
+      }
+    },
+    action,
+  );
+}
+function download(blob, name) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
 function edit(a) {
   modal(
     a ? t("配置应用") : t("创建应用"),
@@ -648,6 +761,7 @@ $("editor").onsubmit = async (e) => {
   $("save").disabled = true;
   try {
     const r = await submit(p);
+    if (r.backup) return;
     if (r.codes?.length) {
       modal(
         t("授权码已生成"),
@@ -695,6 +809,9 @@ document.addEventListener("click", async (e) => {
   const a = data.apps.find((x) => x.app === id),
     i = data.items.find((x) => x.id === Number(id));
   switch (act) {
+    case "export":
+    case "import":
+      return backupDialog(act);
     case "device":
       return deviceDetails(id).catch((e) => notify(e.message));
     case "deviceNext":
@@ -728,14 +845,11 @@ document.addEventListener("click", async (e) => {
         b.textContent = t("请手动复制");
       }
       return;
-    case "download": {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([$("codes").value]));
-      a.download = "licenses-" + Date.now() + ".txt";
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      return;
-    }
+    case "download":
+      return download(
+        new Blob([$("codes").value]),
+        "licenses-" + Date.now() + ".txt",
+      );
     default:
       operation(act, i);
   }

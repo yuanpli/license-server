@@ -86,7 +86,15 @@ sudo systemctl enable --now license-server
 
 Use an SSH tunnel such as `ssh -N -L 19081:127.0.0.1:9081 user@host` and open http://127.0.0.1:19081. Proxy only the verification route on port 9080. Block public access to ports 9080 and 9081 and disable request body logging. The server limits verification to 600 requests per minute per direct peer. Clients behind one proxy share that limit, so apply per-client limits at the proxy too. Test trial abuse controls, disk alerts, certificate renewal and capacity before opening access.
 
-Stop the service before backing up the database and its WAL files. Encrypt the `app-*.key` signing keys and admin key separately and preserve permissions. Restore to an isolated directory and verify app public keys, bindings and expiration dates before switching over. A new private key cannot restore trust in a lost signing key. Never run tests against production data.
+## Full backups and migration
+
+1. Connect locally or through an SSH tunnel. Open **Backups → Export backup**, re-enter the local admin key and confirm a separate strong password of at least 12 characters. Download the `.lsbak` file. Store the password separately. Lost passwords cannot be recovered. Online exports use a consistent SQLite snapshot.
+2. For migration, pause writes and verification traffic before the final export. Run the same backup-capable build on the destination. Run `init` for a new instance or export the current data on an existing one. Import replaces everything in the active database. Later changes are lost and an older snapshot can reinstate revoked licenses.
+3. Choose **Import backup**, select a trusted file, enter the **destination admin key** and **original backup password**, check the confirmation box and select **Replace all data**. The server checks the staged database, references and signing keys before switching. Failed validation leaves the current data active. Success invalidates all admin sessions. Sign in again, compare public keys, device bindings and expiration dates, and refresh a license from an existing client before routing traffic to the destination.
+
+The encrypted file includes all apps and private signing keys, licenses, full audit and replay records, devices, policies, version history and error summaries. It excludes `admin.key`, sessions and deployment configuration. Backups use PBKDF2-HMAC-SHA256 and AES-256-GCM. The encrypted file limit is 64 MiB. Allow enough memory and disk space. Keep the admin-only endpoint private and never log request bodies.
+
+Each import creates a new `restore-*` directory under `LICENSE_DATA`. The `CURRENT` file points to the active directory. Previous copies stay on disk, including the original database in the root. To roll back, import the file you exported before replacing the data. For manual backups, stop the service and preserve the entire directory including `CURRENT`, databases, WAL files and keys. Encrypt the copy and preserve permissions. Earlier binaries ignore `CURRENT`. Retire inactive copies after verification. Keep the active directory and root `admin.key` intact. Never test against production data.
 
 ## Tests
 

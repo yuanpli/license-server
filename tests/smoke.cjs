@@ -40,7 +40,7 @@ let browser;
     });
   assert.equal((await send(api + "/admin", {})).status, 404);
   assert.equal((await send(admin + "/admin", { op: "list" })).status, 401);
-  const session = (
+  let session = (
     await (await send(admin + "/admin", { op: "login", token })).json()
   ).session;
   async function rpc(op, p = {}) {
@@ -361,6 +361,31 @@ let browser;
       .click();
     await p.getByText("Verification history").waitFor();
     await p.getByRole("button", { name: "Close", exact: true }).click();
+    const press = (name) =>
+      p.getByRole("button", { name, exact: true }).click();
+    await press("Backups");
+    await press("Export backup");
+    const pass = rand(24);
+    await p.locator("#editor [name=token]").fill(token);
+    await p.locator("[name=password]").fill(pass);
+    await p.locator("[name=repeat]").fill(pass);
+    const pending = p.waitForEvent("download");
+    await press("Download backup");
+    const download = await pending;
+    assert(download.suggestedFilename().endsWith(".lsbak"));
+    await press("Import backup");
+    await p.locator("[name=file]").setInputFiles(await download.path());
+    await p.locator("#editor [name=token]").fill(token);
+    await p.locator("[name=password]").fill(pass);
+    await p.locator("[name=replace]").check();
+    await press("Replace all data");
+    await p.locator("#login").waitFor();
+    await p.locator("#login [name=token]").fill(token);
+    await press("Sign in");
+    session = (
+      await (await send(admin + "/admin", { op: "login", token })).json()
+    ).session;
+    console.log("PASS mobile backup download and restore");
     await p.getByText("Sign out", { exact: true }).click();
     await p.locator("#login").waitFor();
     console.log("PASS mobile and logout");
@@ -399,6 +424,118 @@ let browser;
   assert.deepEqual((await detail()).versions, []);
   console.log("PASS collection policy, opt-out and removal");
   const { once } = require("node:events");
+  const password = rand(24);
+  const backup = (url, auth, options, file = Buffer.alloc(0)) =>
+    fetch(url + "/admin/backup", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + auth },
+      body: Buffer.concat([
+        Buffer.from(JSON.stringify({ password, ...options }) + "\n"),
+        file,
+      ]),
+    });
+  assert.equal(
+    (await backup(api, session, { op: "export", token })).status,
+    404,
+  );
+  assert.equal((await backup(admin, "", { op: "export", token })).status, 401);
+  assert.equal(
+    (await backup(admin, session, { op: "export", token: "wrong" })).status,
+    403,
+  );
+  await verify(sample, "trial", { metadata });
+  await verify(sample, "activate", { code: "invalid" });
+  const deviceBefore = await detail();
+  assert(deviceBefore.versions.length && deviceBefore.errors.length);
+  await rpc("generate", {
+    app,
+    count: 100,
+    days: 30,
+    note: "迁移测试".repeat(10),
+  });
+  const before = await rpc("list");
+  const snapshot = await backup(admin, session, { op: "export", token });
+  assert.equal(snapshot.status, 200);
+  const file = Buffer.from(await snapshot.arrayBuffer());
+  assert(file.length > 16384);
+  assert.equal(file.subarray(0, 9).toString(), "LSBACKUP1");
+  assert(!file.includes(token) && !file.includes("demo-nas"));
+  const targetEnv = { ...env, LICENSE_DATA: dir + "/destination" };
+  execFileSync(bin, ["init"], { env: targetEnv });
+  const targetKey = fs.readFileSync(
+    targetEnv.LICENSE_DATA + "/admin.key",
+    "utf8",
+  );
+  const target = spawn(bin, [], {
+    env: targetEnv,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  try {
+    const [line] = await once(target.stdout, "data");
+    const dest = String(line).match(/Console (\S+)/)[1];
+    const login = async () =>
+      (
+        await (
+          await send(dest + "/admin", { op: "login", token: targetKey })
+        ).json()
+      ).session;
+    const auth = await login();
+    const opts = { op: "import", token: targetKey, replace: true };
+    const bad = Buffer.from(file);
+    bad[bad.length - 1] ^= 1;
+    for (const [options, bytes] of [
+      [{ ...opts, replace: false }, file],
+      [{ ...opts, password: rand(24) }, file],
+      [opts, bad],
+      [opts, file.subarray(0, 12)],
+    ]) {
+      assert.equal((await backup(dest, auth, options, bytes)).status, 400);
+      assert(!fs.existsSync(targetEnv.LICENSE_DATA + "/CURRENT"));
+    }
+    assert.equal((await backup(dest, auth, opts, file)).status, 200);
+    assert.equal(
+      (await send(dest + "/admin", { op: "list" }, auth)).status,
+      401,
+    );
+    assert.equal(
+      (await send(dest + "/admin", { op: "login", token })).status,
+      401,
+    );
+    const restored = await (
+      await send(dest + "/admin", { op: "list" }, await login())
+    ).json();
+    for (const name of ["apps", "items", "events"])
+      assert.deepEqual(restored[name], before[name]);
+    const deviceAfter = await (
+      await send(
+        dest + "/admin",
+        { op: "device", app, id: owner.id },
+        await login(),
+      )
+    ).json();
+    assert.deepEqual(deviceAfter, deviceBefore);
+    console.log(
+      "PASS encrypted migration, invalid files, authentication and session reset",
+    );
+  } finally {
+    target.kill();
+    await once(target, "exit");
+  }
+  await act("disable");
+  assert.equal(
+    (await backup(admin, session, { op: "import", token, replace: true }, file))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await send(admin + "/admin", { op: "list" }, session)).status,
+    401,
+  );
+  assert.equal((await verify(b, "refresh", { id })).status, "OK");
+  assert.equal((await verify(a, "trial", {}, app, nonce)).status, "REPLAY");
+  console.log(
+    "PASS restore over live data, signing continuity and nonce history",
+  );
   const ended = once(proc, "exit");
   proc.kill();
   await ended;

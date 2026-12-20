@@ -25,6 +25,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 mod admin;
+mod backup;
 mod devices;
 mod verify;
 const DAY: i64 = 86400;
@@ -54,6 +55,7 @@ fn private(path: &std::path::Path, data: &[u8]) -> Result<()> {
 }
 struct Service {
     db: Connection,
+    root: PathBuf,
     dir: PathBuf,
     secret: String,
     sessions: HashMap<String, i64>,
@@ -107,6 +109,14 @@ fn valid_id(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
+fn session_id(h: &HeaderMap) -> String {
+    hash(
+        h.get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .unwrap_or(""),
+    )
+}
 async fn manage(
     State(s): State<Shared>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
@@ -127,12 +137,7 @@ async fn manage(
         s.sessions.insert(hash(&session), t + 8 * 3600);
         return Json(json!({"session":session})).into_response();
     }
-    let token = hash(
-        h.get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .unwrap_or(""),
-    );
+    let token = session_id(&h);
     if !s.sessions.contains_key(&token) {
         return err(StatusCode::UNAUTHORIZED, "LOGIN_REQUIRED");
     }
@@ -181,10 +186,13 @@ async fn main() -> Result<()> {
     );
     let secret = fs::read_to_string(file)?;
     ensure!(secret.trim().len() >= 40, "invalid admin.key");
+    let root = dir;
+    let dir = backup::active_dir(&root)?;
     let db = Connection::open(dir.join("license.db"))?;
     db.execute_batch(include_str!("schema.sql"))?;
     let state = Arc::new(Mutex::new(Service {
         db,
+        root,
         dir,
         secret: hash(secret.trim()),
         sessions: HashMap::new(),
@@ -223,6 +231,7 @@ async fn main() -> Result<()> {
             }),
         )
         .route("/admin", post(manage))
+        .route("/admin/backup", post(backup::handle))
         .with_state(state.clone());
     let api = Router::new()
         .route("/v1/apps/{app}/verify", post(verify_api))
